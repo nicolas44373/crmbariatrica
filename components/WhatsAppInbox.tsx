@@ -811,7 +811,14 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
                                 <div className={`px-4 py-2 border-b text-sm flex items-center gap-2 ${d.urgente ? 'bg-red-50 border-red-200 text-red-900' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
                                     <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded flex-shrink-0 ${d.clase}`}>{d.corto}</span>
                                     <span className="truncate">{d.detalle || 'Derivada a secretaría'}</span>
-                                    {d.urgente && <span className="ml-auto text-[11px] font-semibold flex-shrink-0">El bot indicó guardia del Sanatorio 9 de Julio</span>}
+                                    {d.urgente && <span className="ml-auto text-[11px] font-semibold flex-shrink-0 hidden md:inline">El bot indicó guardia del Sanatorio 9 de Julio</span>}
+                                    <button
+                                        onClick={() => atendida(convActual.modo === 'humano')}
+                                        className={`${d.urgente ? '' : 'ml-auto'} md:ml-0 flex-shrink-0 text-xs font-semibold px-2 py-1 rounded-md border bg-white hover:bg-slate-50 ${d.urgente ? 'border-red-300 text-red-700' : 'border-amber-300 text-amber-800'}`}
+                                        title="Saca la conversación de Derivadas/Síntomas y la deja en el listado general"
+                                    >
+                                        ✓ Resuelto
+                                    </button>
                                 </div>
                             );
                         })()}
@@ -1211,7 +1218,7 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
                                 )}
                                 {convActual.estado !== 'atendida' && (
                                     <button onClick={() => atendida(false)} className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-50 border border-slate-200 flex items-center gap-2 text-slate-700">
-                                        <Svg d={I.check} className="w-4 h-4" /> Marcar atendida (sigo yo)
+                                        <Svg d={I.check} className="w-4 h-4" /> {convActual.modo === 'humano' ? 'Marcar atendida (sigo yo)' : 'Marcar atendida (sacar de derivadas)'}
                                     </button>
                                 )}
                             </div>
