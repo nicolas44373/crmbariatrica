@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthContext } from '../App';
-import { api, textoPlantillaInicio } from '../services/supabaseApi';
+import { api, textoPlantillaInicio, WHATSAPP_LINEAS, WHATSAPP_LINEA_2 } from '../services/supabaseApi';
 import { MessageTemplate, PacienteChat, PreReserva, Profesional, ProspectoBot, ResumenPacienteWhatsApp, TurnoSinConfirmar, VinculoWhatsApp, WhatsAppConversacion, WhatsAppMensaje } from '../types';
 import {
     CLASE_ESTADO_PROSPECTO, DATOS_PROSPECTO, ETAPAS_RESCATE, HORARIO_SECRETARIA_TEXTO, PanelConfigBot, PanelPreReservas,
@@ -139,7 +139,10 @@ function validarArchivo(f: File): string | null {
     return null;
 }
 
-type Filtro = 'todas' | 'noLeidas' | 'derivadas' | 'sintomas' | 'archivos' | 'prospectos' | 'humano' | 'mias' | 'atendidas';
+type Filtro = 'todas' | 'noLeidas' | 'derivadas' | 'sintomas' | 'archivos' | 'prospectos' | 'humano' | 'mias' | 'atendidas' | 'linea1' | 'linea2';
+
+// Línea 2 = 381 210-0355. Las conversaciones sin dato son de la línea 1 (anteriores a la segunda línea).
+const esLinea2 = (c: WhatsAppConversacion) => c.linea === WHATSAPP_LINEA_2;
 
 const FILTROS: { id: Filtro; label: string }[] = [
     { id: 'todas', label: 'Todas' },
@@ -151,6 +154,8 @@ const FILTROS: { id: Filtro; label: string }[] = [
     { id: 'humano', label: 'En curso' },
     { id: 'mias', label: 'Mías' },
     { id: 'atendidas', label: 'Atendidas' },
+    { id: 'linea1', label: 'Línea 1' },
+    { id: 'linea2', label: 'Línea 2' },
 ];
 
 const TIPO_CONTACTO: Record<WhatsAppConversacion['tipoContacto'], { label: string; clase: string }> = {
@@ -169,6 +174,8 @@ function aplicaFiltro(c: WhatsAppConversacion, f: Filtro, email: string): boolea
         case 'humano': return c.modo === 'humano' && c.estado !== 'atendida';
         case 'mias': return c.asignadoAEmail === email || (c.modo === 'humano' && c.atendidoPorEmail === email);
         case 'atendidas': return c.estado === 'atendida';
+        case 'linea1': return c.canal === 'whatsapp' && !esLinea2(c);
+        case 'linea2': return esLinea2(c);
         default: return true;
     }
 }
@@ -698,6 +705,7 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
                                         <span className="flex items-center gap-1.5 min-w-0">
                                             <span className={`truncate text-[15px] ${noLeida ? 'font-bold text-slate-900' : 'font-medium text-slate-800'}`}>{nombreDe(c)}</span>
                                             <span className={`flex-shrink-0 text-[9px] font-bold uppercase tracking-wide px-1 py-px rounded ${TIPO_CONTACTO[c.tipoContacto].clase}`}>{TIPO_CONTACTO[c.tipoContacto].label}</span>
+                                            {esLinea2(c) && <span className="flex-shrink-0 text-[9px] font-bold uppercase tracking-wide px-1 py-px rounded bg-teal-100 text-teal-700" title={`Escribió a la línea 2 (${WHATSAPP_LINEAS[WHATSAPP_LINEA_2].numero})`}>L2</span>}
                                         </span>
                                         <span className={`text-[11px] flex-shrink-0 ${noLeida ? 'text-emerald-600 font-semibold' : 'text-slate-400'}`}>{formatFechaLista(c.ultimoMensajeFecha)}</span>
                                     </div>
@@ -1040,7 +1048,7 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
                         <a href={`tel:+${convActual.telefono}`} className="text-sm text-slate-500 hover:text-sky-600">{formatTelefono(convActual.telefono)}</a>
                         <div className="mt-2 flex gap-1.5 items-center">
                             <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${convActual.canal === 'instagram' ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100 text-emerald-700'}`}>
-                                {convActual.canal === 'instagram' ? 'Instagram' : 'WhatsApp'}
+                                {convActual.canal === 'instagram' ? 'Instagram' : `WhatsApp · ${esLinea2(convActual) ? 'Línea 2' : 'Línea 1'}`}
                             </span>
                             <EstadoChip c={convActual} />
                         </div>

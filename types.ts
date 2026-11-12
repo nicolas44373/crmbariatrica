@@ -481,6 +481,7 @@ export interface WhatsAppConversacion {
     intentosVerificacion: number; // verificaciones por DNI fallidas (a las 2 el bot deja de intentar por 24 h)
     intentosAgenda: number; // horarios rechazados seguidos (a los 2 el bot deja de ofrecer y deriva)
     ultimoMensajeSistemaAt: string | null; // última plantilla automática (recordatorio, confirmación, rescate…)
+    linea: string | null; // phone_number_id de Meta por el que escribió por última vez (línea 1 o 2)
 }
 
 // Vínculo del número con un paciente verificado por DNI (whatsapp_vinculos)

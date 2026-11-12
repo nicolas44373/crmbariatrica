@@ -2249,8 +2249,16 @@ function mapWhatsAppConversacion(row: any): WhatsAppConversacion {
     intentosVerificacion: Number(row.intentos_verificacion) || 0,
     intentosAgenda: Number(row.intentos_agenda) || 0,
     ultimoMensajeSistemaAt: row.ultimo_mensaje_sistema_at ?? null,
+    linea: row.linea ?? null,
   };
 }
+
+// Números de WhatsApp conectados al bot (phone_number_id de Meta → nombre de la línea).
+export const WHATSAPP_LINEAS: Record<string, { corto: string; numero: string }> = {
+  '1455326170992909': { corto: 'Línea 1', numero: '381 208-8705' },
+  '1469697102892058': { corto: 'Línea 2', numero: '381 210-0355' },
+};
+export const WHATSAPP_LINEA_2 = '1469697102892058';
 
 function mapWhatsAppMensaje(row: any): WhatsAppMensaje {
   return {
