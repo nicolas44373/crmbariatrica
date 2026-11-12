@@ -343,7 +343,8 @@ function mapContacto(row: any): ContactoCRM {
     id: row.id_contacto,
     dni: row.dni ?? '',
     lastName: row.apellido ?? '',
-    firstName: row.nombres ?? '',
+    // Prospecto que todavía no dio sus datos: se muestra con el nombre de su perfil de WhatsApp.
+    firstName: row.nombres ?? (row.apellido ? '' : row.nombre_contacto_wa ?? ''),
     phone: row.telefono ?? '',
     email: row.email ?? '',
     socialInsurance: row.obra_social ?? '',

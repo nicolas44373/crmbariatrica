@@ -269,6 +269,7 @@ export interface ConfiguracionGeneral {
 export enum ProspectoCanalOrigen {
     INSTAGRAM = 'Instagram',
     FACEBOOK = 'Facebook',
+    PUBLICIDAD_META = 'Publicidad Meta', // anuncio a WhatsApp en el que Meta no informa si fue Instagram o Facebook
     WHATSAPP_1 = 'WhatsApp (Línea 1)',
     WHATSAPP_2 = 'WhatsApp (Línea 2)',
     WEB = 'Página Web',
