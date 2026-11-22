@@ -365,6 +365,7 @@ function mapContacto(row: any): ContactoCRM {
     modalidadCobertura: row.modalidad_cobertura ?? 'Obra Social',
     cgOperado: row.cg_operado ?? false,
     tiProfesionalEmail: row.ti_profesional_email ?? '',
+    idTurnoPrereserva: row.id_turno_prereserva != null ? String(row.id_turno_prereserva) : null,
   };
 }
 
@@ -2395,6 +2396,38 @@ export const PLANTILLA_INICIO_CHAT = 'plenus_inicio_secretaria';
 export const textoPlantillaInicio = (nombre: string) =>
   `Hola, ${nombre}. Te escribimos desde la secretaría de Plenus por tu atención en el centro. Respondé este mensaje para continuar la conversación.\n\nEl equipo de Plenus`;
 
+// Envío de indicaciones (Pedidos 19/11, sección 3): plantilla aprobada con un PDF en el encabezado. La usa la secretaría a mano.
+export const PLANTILLA_INDICACIONES = 'plenus_envio_indicaciones';
+export const textoPlantillaIndicaciones = (nombre: string) =>
+  `Hola, ${nombre}, te enviamos las indicaciones del equipo de Plenus para esta etapa 👇 Guardalas para tenerlas siempre a mano. Si tenés alguna duda, respondé este mensaje.\n\nEl equipo de Plenus`;
+
+async function enviarIndicacionesPdfWhatsApp(telefono: string, nombre: string, emailSecretaria: string, pdf: File): Promise<void> {
+  const nombreSeguro = nombre.trim() || 'paciente';
+  const path = `${telefono}/${Date.now()}_${pdf.name.replace(/[^\w.\-]+/g, '_')}`;
+  const { error: upErr } = await supabase.storage.from(WHATSAPP_MEDIA_BUCKET).upload(path, pdf, { contentType: 'application/pdf' });
+  if (upErr) throw new Error(`No se pudo subir el PDF: ${upErr.message}`);
+  const { data: signed, error: signErr } = await supabase.storage.from(WHATSAPP_MEDIA_BUCKET).createSignedUrl(path, WHATSAPP_MEDIA_URL_TTL_S);
+  if (signErr || !signed) throw new Error('No se pudo generar el enlace del PDF.');
+  try {
+    await postN8n(N8N_WHATSAPP_SEND_URL, {
+      telefono,
+      tipo: 'plantilla',
+      plantilla: PLANTILLA_INDICACIONES,
+      parametros: [nombreSeguro],
+      texto: textoPlantillaIndicaciones(nombreSeguro),
+      email_secretaria: emailSecretaria,
+      media_url: signed.signedUrl,
+      media_path: path,
+      media_mime: 'application/pdf',
+      media_nombre: pdf.name,
+    });
+  } catch (e: any) {
+    const msg = String(e?.message ?? '');
+    if (/132001|does not exist in the translation/i.test(msg)) throw new Error('La plantilla de indicaciones todavía no está aprobada por WhatsApp.');
+    throw new Error(`No se pudieron enviar las indicaciones: ${msg}`);
+  }
+}
+
 // Celular argentino → wa_id de Meta (549 + área + número, 10 dígitos nacionales). Misma lógica que el bot de n8n.
 const AREAS_3 = new Set(['220', '221', '223', '230', '236', '237', '249', '260', '261', '263', '264', '266', '280', '291', '294', '297', '298', '299', '341', '342', '343', '345', '348', '351', '353', '358', '362', '364', '370', '376', '379', '380', '381', '383', '385', '387', '388']);
 export function telefonoAWaId(tel: string | null | undefined): string | null {
@@ -2465,6 +2498,102 @@ async function iniciarConversacionWhatsApp(p: PacienteChat): Promise<string> {
   });
   if (error) handleSupabaseError(error);
   return p.waId;
+}
+
+// Destino para abrir un chat del inbox desde otra pantalla (ficha, listado de prospectos…).
+export interface DestinoChatWhatsApp {
+  telefono: string | null | undefined;
+  idPaciente?: string | null;
+  idContacto?: string | null; // prospecto (crm_contactos)
+  nombres?: string;
+  apellido?: string;
+}
+
+// Deja lista la conversación del inbox para ese teléfono (la crea si no existe) y devuelve su teléfono.
+// Las conversaciones nuevas no tienen línea: salen por la línea 1.
+async function prepararConversacionWhatsApp(d: DestinoChatWhatsApp): Promise<string> {
+  const waId = telefonoAWaId(d.telefono);
+  if (!waId) throw new Error('El teléfono cargado no es un celular válido para WhatsApp: corregilo para poder escribirle.');
+  if (d.idPaciente) {
+    return iniciarConversacionWhatsApp({
+      idPaciente: d.idPaciente, nombres: d.nombres ?? '', apellido: d.apellido ?? '', dni: '', telefono: d.telefono ?? null, waId,
+    });
+  }
+  const { data: existente, error: errSel } = await supabase
+    .from('whatsapp_conversaciones').select('telefono,id_paciente,id_contacto').eq('telefono', waId).maybeSingle();
+  if (errSel) handleSupabaseError(errSel);
+  if (existente) {
+    if (d.idContacto && !existente.id_paciente && !existente.id_contacto) {
+      const { error } = await supabase.from('whatsapp_conversaciones')
+        .update({ id_contacto: d.idContacto, tipo_contacto: 'prospecto' }).eq('telefono', waId);
+      if (error) handleSupabaseError(error);
+    }
+    return waId;
+  }
+  const { error } = await supabase.from('whatsapp_conversaciones').insert({
+    telefono: waId,
+    id_contacto: d.idContacto ?? null,
+    tipo_contacto: d.idContacto ? 'prospecto' : 'desconocido',
+    nombre_contacto: `${d.nombres ?? ''} ${d.apellido ?? ''}`.trim() || null,
+    modo: 'humano',
+    estado: 'abierta',
+  });
+  if (error) handleSupabaseError(error);
+  return waId;
+}
+
+// Nombres de ficha (pacientes) y de prospecto (crm_contactos) para mostrar los chats del inbox.
+async function getNombresContactosWhatsApp(
+  idsPacientes: string[],
+  idsContactos: string[],
+): Promise<{ pacientes: Record<string, { nombres: string; apellido: string }>; contactos: Record<string, { nombres: string; apellido: string }> }> {
+  const res = { pacientes: {} as Record<string, { nombres: string; apellido: string }>, contactos: {} as Record<string, { nombres: string; apellido: string }> };
+  const lotes = (ids: string[]) => Array.from({ length: Math.ceil(ids.length / 150) }, (_, i) => ids.slice(i * 150, i * 150 + 150));
+  await Promise.all([
+    ...lotes(idsPacientes).map(async ids => {
+      const { data, error } = await supabase.from('pacientes').select('id_paciente,nombres,apellido').in('id_paciente', ids);
+      if (error) handleSupabaseError(error);
+      (data ?? []).forEach((p: any) => { res.pacientes[String(p.id_paciente)] = { nombres: p.nombres ?? '', apellido: p.apellido ?? '' }; });
+    }),
+    ...lotes(idsContactos).map(async ids => {
+      const { data, error } = await supabase.from('crm_contactos').select('id_contacto,nombres,apellido').in('id_contacto', ids);
+      if (error) handleSupabaseError(error);
+      (data ?? []).forEach((c: any) => { res.contactos[String(c.id_contacto)] = { nombres: c.nombres ?? '', apellido: c.apellido ?? '' }; });
+    }),
+  ]);
+  return res;
+}
+
+// Primer mensaje que escribió cada contacto (para exportar los que no contestaron).
+async function getPrimerosMensajesWhatsApp(telefonos: string[]): Promise<Record<string, { texto: string; fecha: string; tipo: string }>> {
+  const res: Record<string, { texto: string; fecha: string; tipo: string }> = {};
+  for (let i = 0; i < telefonos.length; i += 100) {
+    const filas = await fetchAll<any>(supabase.from('whatsapp_mensajes')
+      .select('telefono,texto,fecha,tipo')
+      .eq('remitente', 'paciente')
+      .in('telefono', telefonos.slice(i, i + 100))
+      .order('fecha', { ascending: true }));
+    filas.forEach(m => { if (!res[m.telefono]) res[m.telefono] = { texto: m.texto ?? '', fecha: m.fecha, tipo: m.tipo ?? 'texto' }; });
+  }
+  return res;
+}
+
+// Último mensaje de cada conversación (columna del listado de prospectos).
+async function getUltimosMensajesWhatsApp(): Promise<{ telefono: string; idContacto: string | null; ultimoMensaje: string | null; ultimoMensajeFecha: string | null }[]> {
+  const filas = await fetchAll<any>(supabase.from('whatsapp_conversaciones').select('telefono,id_contacto,ultimo_mensaje,ultimo_mensaje_fecha'));
+  return filas.map(r => ({
+    telefono: r.telefono,
+    idContacto: r.id_contacto != null ? String(r.id_contacto) : null,
+    ultimoMensaje: r.ultimo_mensaje ?? null,
+    ultimoMensajeFecha: r.ultimo_mensaje_fecha ?? null,
+  }));
+}
+
+// Tras convertir un prospecto desde el chat: la conversación pasa a la ficha nueva.
+async function vincularConversacionWhatsAppPaciente(telefono: string, idPaciente: string): Promise<void> {
+  const { error } = await supabase.from('whatsapp_conversaciones')
+    .update({ id_paciente: idPaciente, tipo_contacto: 'paciente', id_contacto: null }).eq('telefono', telefono);
+  if (error) handleSupabaseError(error);
 }
 
 // Primer mensaje a un paciente fuera de la ventana de 24 h: va por plantilla aprobada (n8n la envía y la registra).
@@ -2918,7 +3047,13 @@ export const api = {
   enviarMensajeWhatsApp,
   buscarPacientesParaChat,
   iniciarConversacionWhatsApp,
+  prepararConversacionWhatsApp,
+  getNombresContactosWhatsApp,
+  getPrimerosMensajesWhatsApp,
+  getUltimosMensajesWhatsApp,
+  vincularConversacionWhatsAppPaciente,
   enviarPlantillaInicioWhatsApp,
+  enviarIndicacionesPdfWhatsApp,
   tomarConversacionWhatsApp,
   marcarConversacionWhatsAppAtendida,
   asignarConversacionWhatsApp,

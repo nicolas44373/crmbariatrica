@@ -2,6 +2,7 @@ import React, { useState, useEffect, useContext, useCallback, useMemo, useRef } 
 import { createPortal } from 'react-dom';
 import { PacienteFiliatorio, UserRole, ContactoCRM, ContactoTag, ContactoStatus, Priority, CrmHistoryEntry, Task, TaskStatus, TaskHistoryEntry, PostOpStage, Folder, FolderTrackingStatus, MessageTemplate, CrmSimpleProfessionals, ChecklistItemStatus, LostReason, ProspectoCanalOrigen, ProspectoEstadoSeguimiento, TurnoConPaciente, ConfiguracionGeneral, Turno, DiaSemana, EstadoTurnoDia, TurnoDiario, Profesional } from '../types';
 import { api } from '../services/mockApi';
+import type { DestinoChatWhatsApp } from '../services/supabaseApi';
 import { AuthContext } from '../App';
 import AgendarTurnoModal from './Agendarturnomodal';
 import { ETIQUETAS_FLUJO, normalizeString, CANALES_ORIGEN_LIST, ESTADOS_SEGUIMIENTO_LIST, ESTADO_TURNO_MAP } from '../constants';
@@ -801,12 +802,13 @@ function getDaysInCurrentState(folder: Folder): number | null {
     return diffDays >= 0 ? diffDays : 0;
 }
 
-const FoldersDashboardView = ({ folders, onOpenFolder, contactos, searchTerm, onSelectPatient }: { 
-    folders: Folder[]; 
-    onOpenFolder: (patientId: string) => void; 
-    contactos: ContactoCRM[]; 
-    searchTerm: string; 
+const FoldersDashboardView = ({ folders, onOpenFolder, contactos, searchTerm, onSelectPatient, onAbrirWhatsApp }: {
+    folders: Folder[];
+    onOpenFolder: (patientId: string) => void;
+    contactos: ContactoCRM[];
+    searchTerm: string;
     onSelectPatient: (patient: PacienteFiliatorio) => void;
+    onAbrirWhatsApp?: (destino: DestinoChatWhatsApp) => void;
 }) => {
     const [osFilter, setOsFilter] = useState('');
     const [stateFilter, setStateFilter] = useState<FolderTrackingStatus | ''>('');
@@ -886,8 +888,9 @@ const FoldersDashboardView = ({ folders, onOpenFolder, contactos, searchTerm, on
         }
     };
 
-    const handleWhatsApp = (phone: string) => {
-        const waPhone = formatPhoneForWhatsApp(phone);
+    const handleWhatsApp = (contacto: ContactoCRM) => {
+        if (onAbrirWhatsApp) { onAbrirWhatsApp(destinoChat(contacto)); return; }
+        const waPhone = formatPhoneForWhatsApp(contacto.phone);
         if (waPhone) {
             window.open(`https://wa.me/${waPhone}`, '_blank');
         } else {
@@ -987,7 +990,7 @@ const FoldersDashboardView = ({ folders, onOpenFolder, contactos, searchTerm, on
                                             
                                             {/* WhatsApp */}
                                             <button
-                                                onClick={() => contacto && handleWhatsApp(contacto.phone)}
+                                                onClick={() => contacto && handleWhatsApp(contacto)}
                                                 title="Enviar WhatsApp"
                                                 className="p-1 text-slate-500 hover:text-green-600 hover:bg-slate-100 rounded transition"
                                             >
@@ -1128,7 +1131,12 @@ const NewProspectModal = ({ onClose, onSuccess }: { onClose: () => void, onSucce
 
 // ─── ESTADÍSTICAS MODAL ───────────────────────────────────────────────────────
 
-const EstadisticasModal = ({ onClose, onSelectPatient }: { onClose: () => void; onSelectPatient: (patient: PacienteFiliatorio) => void }) => {
+const EstadisticasModal = ({ onClose, onSelectPatient, onAbrirWhatsApp }: { onClose: () => void; onSelectPatient: (patient: PacienteFiliatorio) => void; onAbrirWhatsApp?: (destino: DestinoChatWhatsApp) => void }) => {
+    const abrirChatPaciente = (p: PacienteFiliatorio) => {
+        if (!onAbrirWhatsApp) return;
+        onClose();
+        onAbrirWhatsApp({ telefono: p.telefono, idPaciente: p.idPaciente, nombres: p.nombres, apellido: p.apellido });
+    };
     const [stats, setStats] = useState<any>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -2011,14 +2019,12 @@ const EstadisticasModal = ({ onClose, onSelectPatient }: { onClose: () => void; 
                                                             Abrir Ficha
                                                         </button>
                                                         {a.paciente.telefono && (
-                                                            <a 
-                                                                href={`https://wa.me/${a.paciente.telefono.replace(/[^\d]/g, '')}`} 
-                                                                target="_blank" 
-                                                                rel="noopener noreferrer" 
+                                                            <button
+                                                                onClick={() => abrirChatPaciente(a.paciente)}
                                                                 className="text-xs font-bold text-white bg-green-600 hover:bg-green-700 px-3 py-1.5 rounded-lg flex items-center gap-1 shadow transition-colors"
                                                             >
                                                                 WhatsApp
-                                                            </a>
+                                                            </button>
                                                         )}
                                                     </div>
                                                 )}
@@ -2050,14 +2056,12 @@ const EstadisticasModal = ({ onClose, onSelectPatient }: { onClose: () => void; 
                                                             Abrir Ficha
                                                         </button>
                                                         {a.paciente.telefono && (
-                                                            <a 
-                                                                href={`https://wa.me/${a.paciente.telefono.replace(/[^\d]/g, '')}`} 
-                                                                target="_blank" 
-                                                                rel="noopener noreferrer" 
+                                                            <button
+                                                                onClick={() => abrirChatPaciente(a.paciente)}
                                                                 className="text-xs font-bold text-white bg-green-600 hover:bg-green-700 px-3 py-1.5 rounded-lg flex items-center gap-1 shadow transition-colors"
                                                             >
                                                                 WhatsApp
-                                                            </a>
+                                                            </button>
                                                         )}
                                                     </div>
                                                 )}
@@ -2272,7 +2276,17 @@ type ActiveModalType = 'whatsapp' | 'whatsapp-templates' | 'email' | 'tasks' | '
 interface CrmDashboardProps {
     onSelectPatient: (patient: PacienteFiliatorio) => void;
     selectedPatient: PacienteFiliatorio | null;
+    onAbrirWhatsApp?: (destino: DestinoChatWhatsApp) => void;
 }
+
+// Destino del inbox de WhatsApp para un contacto del CRM (paciente o prospecto).
+const destinoChat = (c: { id: string; isPatient: boolean; phone: string; firstName: string; lastName: string }): DestinoChatWhatsApp => ({
+    telefono: c.phone,
+    idPaciente: c.isPatient ? c.id : null,
+    idContacto: c.isPatient ? null : c.id,
+    nombres: c.firstName,
+    apellido: c.lastName,
+});
 
 const getContactoCalculatedStatus = (contacto: ContactoCRM, inactivityThresholdDays: number = 30): ContactoStatus => {
     if (contacto.lostReason) return ContactoStatus.PERDIDO;
@@ -2299,7 +2313,7 @@ const getContactoCalculatedStatus = (contacto: ContactoCRM, inactivityThresholdD
     return ContactoStatus.INACTIVO;
 };
 
-export function CrmDashboard({ onSelectPatient, selectedPatient }: CrmDashboardProps) {
+export function CrmDashboard({ onSelectPatient, selectedPatient, onAbrirWhatsApp }: CrmDashboardProps) {
     const authContext = useContext(AuthContext);
     const user = authContext!.user!;
     const [activeView, setActiveView] = useState<CrmActiveView>('not-operated');
@@ -2348,6 +2362,27 @@ export function CrmDashboard({ onSelectPatient, selectedPatient }: CrmDashboardP
 
     useEffect(() => { fetchData(); }, [fetchData]);
 
+    // Último mensaje de WhatsApp de cada prospecto (por id_contacto o, si no, por los últimos 10 dígitos del teléfono).
+    const [ultimosMensajes, setUltimosMensajes] = useState<{ porContacto: Record<string, UltimoMensajeWA>; porTelefono: Record<string, UltimoMensajeWA> }>({ porContacto: {}, porTelefono: {} });
+    useEffect(() => {
+        if (activeView !== 'prospects') return;
+        api.getUltimosMensajesWhatsApp().then(filas => {
+            const porContacto: Record<string, UltimoMensajeWA> = {};
+            const porTelefono: Record<string, UltimoMensajeWA> = {};
+            filas.forEach(f => {
+                const um = { texto: f.ultimoMensaje, fecha: f.ultimoMensajeFecha };
+                if (f.idContacto) porContacto[f.idContacto] = um;
+                porTelefono[f.telefono.replace(/\D/g, '').slice(-10)] = um;
+            });
+            setUltimosMensajes({ porContacto, porTelefono });
+        }).catch(() => {});
+    }, [activeView, contactos]);
+    const ultimoMensajeDe = (c: ContactoCRM): UltimoMensajeWA | null => {
+        const tel = (c.phone || '').replace(/\D/g, '').slice(-10);
+        return ultimosMensajes.porContacto[c.id] ?? (tel.length === 10 ? ultimosMensajes.porTelefono[tel] : undefined) ?? null;
+    };
+    const [sinPreReservaFilter, setSinPreReservaFilter] = useState(false);
+
     useEffect(() => {
         if (selectedPatient && contactos.length > 0) {
             const contact = contactos.find(c => c.id === selectedPatient.idPaciente);
@@ -2382,6 +2417,12 @@ export function CrmDashboard({ onSelectPatient, selectedPatient }: CrmDashboardP
     };
 
     const handleOpenModal = (modal: ActiveModalType, contacto?: ContactoCRM) => {
+        // WhatsApp: se abre la conversación en el inbox del CRM (historial completo y la línea de la conversación),
+        // no la ventana vieja de plantillas que mandaba por otra pestaña.
+        if (modal === 'whatsapp') {
+            if (contacto && onAbrirWhatsApp) onAbrirWhatsApp(destinoChat(contacto));
+            return;
+        }
         setSelectedContacto(contacto || null);
         setActiveModal(modal);
     };
@@ -2484,7 +2525,7 @@ export function CrmDashboard({ onSelectPatient, selectedPatient }: CrmDashboardP
         const matchesOS = !socialInsuranceFilter || c.socialInsurance === socialInsuranceFilter;
         const matchesPriority = priorityFilter === 'todos' || c.priority === priorityFilter;
 
-        if (activeView === 'prospects') return !c.isPatient && matchesSearch && matchesSeguimiento && matchesPriority;
+        if (activeView === 'prospects') return !c.isPatient && matchesSearch && matchesSeguimiento && matchesPriority && (!sinPreReservaFilter || !c.idTurnoPrereserva);
         if (!matchesSearch) return false;
         if (!matchesPriority) return false;
         switch (activeView) {
@@ -2525,7 +2566,7 @@ export function CrmDashboard({ onSelectPatient, selectedPatient }: CrmDashboardP
 
     useEffect(() => {
         setCurrentPage(1);
-    }, [searchTerm, statusFilter, tagFilter, taskStatusFilter, seguimientoFilter, postOpStageFilter, socialInsuranceFilter, priorityFilter, activeView]);
+    }, [searchTerm, statusFilter, tagFilter, taskStatusFilter, seguimientoFilter, postOpStageFilter, socialInsuranceFilter, priorityFilter, activeView, sinPreReservaFilter]);
 
     const paginatedContactos = useMemo(() => {
         return filteredContactos.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
@@ -2555,7 +2596,6 @@ export function CrmDashboard({ onSelectPatient, selectedPatient }: CrmDashboardP
     return (
         <div className="space-y-6">
             {/* Modals */}
-            {activeModal === 'whatsapp' && <WhatsAppModal onClose={() => setActiveModal(null)} patient={selectedContacto} templates={messageTemplates} />}
             {activeModal === 'whatsapp-templates' && <WhatsAppTemplatesModal onClose={() => setActiveModal(null)} currentTemplates={messageTemplates} onSave={handleSaveTemplates} />}
             {activeModal === 'email' && <EmailModal onClose={() => setActiveModal(null)} />}
             {activeModal === 'tasks' && <TasksModal onClose={() => setActiveModal(null)} patient={selectedContacto} tasks={tasks} onUpdate={handleUpdateTask} onAdd={handleAddTask} profesionales={professionals.todos} />}
@@ -2577,7 +2617,7 @@ export function CrmDashboard({ onSelectPatient, selectedPatient }: CrmDashboardP
             {activeModal === 'lost' && <MarkAsLostModal onClose={() => setActiveModal(null)} patient={selectedContacto} onConfirm={handleMarkAsLost} />}
             {activeModal === 'new-prospect' && <NewProspectModal onClose={() => setActiveModal(null)} onSuccess={() => { fetchData(); setActiveModal(null); }} />}
             {activeModal === 'new-patient' && <NewPatientModal onClose={() => setActiveModal(null)} onSuccess={() => { fetchData(); setActiveModal(null); setActiveView('not-operated'); }} />}
-            {activeModal === 'estadisticas' && <EstadisticasModal onClose={() => setActiveModal(null)} onSelectPatient={onSelectPatient} />}
+            {activeModal === 'estadisticas' && <EstadisticasModal onClose={() => setActiveModal(null)} onSelectPatient={onSelectPatient} onAbrirWhatsApp={onAbrirWhatsApp} />}
             {activeModal === 'convert-prospect' && selectedContacto && (
     <NewPatientModal
         onClose={() => setActiveModal(null)}
@@ -2719,6 +2759,13 @@ export function CrmDashboard({ onSelectPatient, selectedPatient }: CrmDashboardP
                                 </select>
                             )}
 
+                            {activeView === 'prospects' && (
+                                <label className="flex items-center gap-1.5 text-sm text-slate-600 bg-white px-2.5 py-1.5 rounded-md border border-slate-300 shadow-sm cursor-pointer">
+                                    <input type="checkbox" checked={sinPreReservaFilter} onChange={e => setSinPreReservaFilter(e.target.checked)} className="rounded border-slate-300 text-sky-600 focus:ring-sky-500" />
+                                    Sin turno / sin pre-reserva
+                                </label>
+                            )}
+
                             {activeView === 'not-operated' && (
                                 <select value={tagFilter} onChange={e => setTagFilter(e.target.value as any)} className="text-sm bg-white shadow-sm focus:ring-sky-500 focus:border-sky-500 rounded-md border-slate-300">
                                     <option value="todos">Todas las Etiquetas</option>
@@ -2764,6 +2811,7 @@ export function CrmDashboard({ onSelectPatient, selectedPatient }: CrmDashboardP
                                     onUpdateContacto={handleUpdateContacto}
                                     onReactivate={handleReactivate}
                                     onSelectPatient={onSelectPatient}
+                                    ultimoMensajeDe={ultimoMensajeDe}
                                 />
                             )}
                             {activeView === 'not-operated' && (
@@ -2833,6 +2881,7 @@ export function CrmDashboard({ onSelectPatient, selectedPatient }: CrmDashboardP
                                         }
                                     }} 
                                     onSelectPatient={onSelectPatient}
+                                    onAbrirWhatsApp={onAbrirWhatsApp}
                                 />
                             )}
                         </div>
@@ -2870,12 +2919,15 @@ export function CrmDashboard({ onSelectPatient, selectedPatient }: CrmDashboardP
 }
 
 // ─── [FIX 1 + 5] ProspectoTable now receives onSelectPatient ─────────────────
-const ProspectoTable = ({ contactos, onOpenModal, onUpdateContacto, onReactivate, onSelectPatient }: {
+type UltimoMensajeWA = { texto: string | null; fecha: string | null };
+
+const ProspectoTable = ({ contactos, onOpenModal, onUpdateContacto, onReactivate, onSelectPatient, ultimoMensajeDe }: {
     contactos: ContactoCRM[];
     onOpenModal: (modal: ActiveModalType, contacto: ContactoCRM) => void;
     onUpdateContacto: (id: string, updates: Partial<ContactoCRM>) => void;
     onReactivate: (contacto: ContactoCRM) => void;
     onSelectPatient: (p: PacienteFiliatorio) => void;
+    ultimoMensajeDe?: (c: ContactoCRM) => UltimoMensajeWA | null;
 }) => (
     <table className="min-w-full divide-y divide-slate-200">
         <thead className="bg-slate-50">
@@ -2883,15 +2935,16 @@ const ProspectoTable = ({ contactos, onOpenModal, onUpdateContacto, onReactivate
                 <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Contacto</th>
                 <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Canal de Origen</th>
                 <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Fecha Ingreso</th>
+                <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Último mensaje</th>
                 <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Estado Seguimiento</th>
                 <th scope="col" className="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Acciones</th>
             </tr>
         </thead>
         <tbody className="bg-white divide-y divide-slate-200">
             {contactos.length === 0 ? (
-                <tr><td colSpan={5} className="text-center py-8 text-slate-500 text-sm">No hay prospectos que coincidan con el filtro.</td></tr>
+                <tr><td colSpan={6} className="text-center py-8 text-slate-500 text-sm">No hay prospectos que coincidan con el filtro.</td></tr>
             ) : contactos.map(contacto => (
-                <ProspectoRow key={contacto.id} contacto={contacto} onOpenModal={onOpenModal} onUpdateContacto={onUpdateContacto} onReactivate={onReactivate} onSelectPatient={onSelectPatient} />
+                <ProspectoRow key={contacto.id} contacto={contacto} onOpenModal={onOpenModal} onUpdateContacto={onUpdateContacto} onReactivate={onReactivate} onSelectPatient={onSelectPatient} ultimoMensaje={ultimoMensajeDe?.(contacto) ?? null} />
             ))}
         </tbody>
     </table>
@@ -2903,9 +2956,10 @@ type ProspectoRowProps = {
     onUpdateContacto: (id: string, updates: Partial<ContactoCRM>) => void;
     onReactivate: (contacto: ContactoCRM) => void;
     onSelectPatient: (p: PacienteFiliatorio) => void;
+    ultimoMensaje?: UltimoMensajeWA | null;
 };
 
-const ProspectoRow: React.FC<ProspectoRowProps> = ({ contacto, onOpenModal, onUpdateContacto, onReactivate, onSelectPatient }) => {
+const ProspectoRow: React.FC<ProspectoRowProps> = ({ contacto, onOpenModal, onUpdateContacto, onReactivate, onSelectPatient, ultimoMensaje }) => {
     const authContext = useContext(AuthContext);
     const userEmail = authContext?.user?.email ?? '';
     const estadoInfo = ESTADOS_SEGUIMIENTO_LIST.find(e => e.value === contacto.estadoSeguimiento);
@@ -2950,6 +3004,14 @@ const ProspectoRow: React.FC<ProspectoRowProps> = ({ contacto, onOpenModal, onUp
 </td>
             <td className="px-4 py-4 whitespace-nowrap text-sm text-slate-600">{contacto.canalOrigen || '-'}</td>
             <td className="px-4 py-4 whitespace-nowrap text-sm text-slate-500">{contacto.startDate}</td>
+            <td className="px-4 py-4 text-sm max-w-[16rem]">
+                {ultimoMensaje?.texto || ultimoMensaje?.fecha ? (
+                    <div title={ultimoMensaje.texto ?? ''}>
+                        <div className="text-slate-700 truncate">{ultimoMensaje.texto || '—'}</div>
+                        {ultimoMensaje.fecha && <div className="text-xs text-slate-400">{format(new Date(ultimoMensaje.fecha), 'dd/MM/yyyy HH:mm')}</div>}
+                    </div>
+                ) : <span className="text-slate-400">-</span>}
+            </td>
             <td className="px-4 py-4 whitespace-nowrap">
                 {/* [FIX 5a] Dropdown with z-50 so it's never clipped */}
                 <div className="relative inline-block text-left">
@@ -2995,7 +3057,7 @@ const ProspectoRow: React.FC<ProspectoRowProps> = ({ contacto, onOpenModal, onUp
                         ) : (
                             <button onClick={() => onOpenModal('convert-prospect', contacto)} className="px-2.5 py-1.5 text-xs font-semibold text-white bg-green-600 rounded-md hover:bg-green-700">Convertir</button>
                         )}
-                        <button onClick={() => onOpenModal('whatsapp', contacto)} title="Generar WhatsApp" className="p-2 text-white bg-green-500 rounded-full hover:opacity-80 transition-all flex items-center justify-center">
+                        <button onClick={() => onOpenModal('whatsapp', contacto)} title="Abrir chat en WhatsApp del CRM" className="p-2 text-white bg-green-500 rounded-full hover:opacity-80 transition-all flex items-center justify-center">
                             <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24">
                                 <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946C.06 5.348 5.397.01 12.008.01c3.202.001 6.212 1.246 8.477 3.514 2.266 2.268 3.507 5.28 3.505 8.484-.004 6.657-5.34 11.997-11.953 11.997-2.005-.001-3.973-.502-5.724-1.455L0 24zm6.59-4.846c1.6.95 3.188 1.449 4.825 1.451 5.436 0 9.86-4.42 9.864-9.864.002-2.637-1.03-5.115-2.905-6.99-1.876-1.875-4.353-2.904-6.992-2.905C6.009 1.846 1.58 6.27 1.576 11.71c-.001 1.712.464 3.385 1.348 4.908l-.99 3.616 3.713-.974z"/>
                             </svg>

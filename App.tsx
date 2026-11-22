@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, createContext, useCallback } from 'react';
 import { PacienteFiliatorio, Profesional, UserRole, WhatsAppConversacion } from './types';
-import { api } from './services/supabaseApi';
+import { api, DestinoChatWhatsApp } from './services/supabaseApi';
 import { supabase } from './services/supabaseClient';
 import Header from './components/Header';
 import Dashboard, { CrmDashboard } from './components/Dashboard';
@@ -154,6 +154,18 @@ export default function App() {
     setSelectedPatient(null);
   };
 
+  // Abre (o crea) el chat de ese teléfono en el inbox de WhatsApp del CRM.
+  const [chatPedido, setChatPedido] = useState<string | null>(null);
+  const handleAbrirWhatsApp = async (destino: DestinoChatWhatsApp) => {
+    try {
+      const telefono = await api.prepararConversacionWhatsApp(destino);
+      setChatPedido(telefono);
+      handleNavigate('whatsapp');
+    } catch (e: any) {
+      alert(e?.message ?? 'No se pudo abrir el chat de WhatsApp.');
+    }
+  };
+
   // Pantalla de carga inicial
   if (isLoading) {
     return (
@@ -174,16 +186,16 @@ export default function App() {
         <Header activeApp={activeApp} onNavigate={handleNavigate} whatsappPendientes={pendientesWhatsApp.length} />
         <main className="p-4 sm:p-6 lg:p-8">
           {selectedPatient && (
-            <PatientDossier patientId={selectedPatient.idPaciente} onBack={handleBackToDashboard} />
+            <PatientDossier patientId={selectedPatient.idPaciente} onBack={handleBackToDashboard} onAbrirWhatsApp={handleAbrirWhatsApp} />
           )}
           <div style={{ display: (!selectedPatient && activeApp === 'clinical') ? 'block' : 'none' }}>
             <Dashboard onSelectPatient={handleSelectPatient} onNavigateToCrm={() => handleNavigate('crm')} />
           </div>
           <div style={{ display: (!selectedPatient && activeApp === 'crm') ? 'block' : 'none' }}>
-            <CrmDashboard onSelectPatient={handleSelectPatient} selectedPatient={selectedPatient} />
+            <CrmDashboard onSelectPatient={handleSelectPatient} selectedPatient={selectedPatient} onAbrirWhatsApp={handleAbrirWhatsApp} />
           </div>
           {!selectedPatient && activeApp === 'whatsapp' && (
-            <WhatsAppInbox onSelectPatient={handleSelectPatientById} />
+            <WhatsAppInbox onSelectPatient={handleSelectPatientById} telefonoInicial={chatPedido} onTelefonoInicialUsado={() => setChatPedido(null)} />
           )}
         </main>
       </div>

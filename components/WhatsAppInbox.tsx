@@ -1,11 +1,12 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthContext } from '../App';
-import { api, textoPlantillaInicio, WHATSAPP_LINEAS, WHATSAPP_LINEA_2 } from '../services/supabaseApi';
+import { api, textoPlantillaInicio, textoPlantillaIndicaciones, WHATSAPP_LINEAS, WHATSAPP_LINEA_2 } from '../services/supabaseApi';
 import { MessageTemplate, PacienteChat, PreReserva, Profesional, ProspectoBot, ResumenPacienteWhatsApp, TurnoSinConfirmar, VinculoWhatsApp, WhatsAppConversacion, WhatsAppMensaje } from '../types';
 import {
     CLASE_ESTADO_PROSPECTO, DATOS_PROSPECTO, ETAPAS_RESCATE, HORARIO_SECRETARIA_TEXTO, PanelConfigBot, PanelPreReservas,
     PanelSinConfirmar, TarjetaPreReserva, VirtualChip, esDerivacionArchivo, fmtFechaCorta, fmtTurno, infoDerivacion, secretariaAbierta,
 } from './WhatsAppBotPanels';
+import NewPatientModal from './NewPatientModal';
 
 const POLL_MS = 5000;
 const POLL_PRERESERVAS_MS = 20000;
@@ -80,8 +81,53 @@ function esNoLeida(c: WhatsAppConversacion): boolean {
     return new Date(c.ultimoMensajeFecha).getTime() > new Date(c.ultimaLectura).getTime();
 }
 
-function nombreDe(c: WhatsAppConversacion): string {
-    return c.nombreContacto || formatTelefono(c.telefono);
+// "PEREZ GOMEZ" → "Perez Gomez"
+function capitalizar(s: string): string {
+    return s.trim().toLowerCase().replace(/(^|[\s\-'’])(\p{L})/gu, (_, sep, letra) => sep + letra.toUpperCase());
+}
+
+// "Apellido, Nombre" de una ficha o prospecto; null si no tiene nombre cargado.
+function nombreFicha(r?: { nombres?: string | null; apellido?: string | null } | null): string | null {
+    if (!r) return null;
+    const ape = capitalizar(r.apellido ?? '');
+    const nom = capitalizar(r.nombres ?? '');
+    return ape && nom ? `${ape}, ${nom}` : (ape || nom || null);
+}
+
+type NombresFichas = { pacientes: Record<string, { nombres: string; apellido: string }>; contactos: Record<string, { nombres: string; apellido: string }> };
+
+// Nombre principal del chat: el de la ficha del paciente, si no el del prospecto, si no solo el número.
+// Nunca el nombre del perfil de WhatsApp (ese va aparte, en chico: ver nombreSecundario).
+function nombreDe(c: WhatsAppConversacion, n: NombresFichas): string {
+    return (c.idPaciente && nombreFicha(n.pacientes[c.idPaciente]))
+        || (c.idContacto && nombreFicha(n.contactos[c.idContacto]))
+        || formatTelefono(c.telefono);
+}
+
+// Nombre del perfil de WhatsApp (o el que cargó la secretaría) para los contactos sin ficha ni prospecto con nombre.
+function nombreSecundario(c: WhatsAppConversacion, n: NombresFichas): string | null {
+    return nombreDe(c, n) === formatTelefono(c.telefono) ? (c.nombreContacto?.trim() || null) : null;
+}
+
+// Quien tomó la conversación: "vos", el nombre de pila del equipo o la parte local del email.
+function nombreCorto(emailTomo: string, email: string, equipo: Profesional[]): string {
+    if (emailTomo === email) return 'vos';
+    const p = equipo.find(x => x.email === emailTomo);
+    return (p?.nombres ?? '').trim().split(/\s+/)[0] || emailTomo.split('@')[0];
+}
+
+const lineaDe = (c: WhatsAppConversacion) => c.canal === 'instagram' ? 'Instagram' : esLinea2(c) ? 'Línea 2' : 'Línea 1';
+
+// Chat seleccionado: se recuerda al salir del inbox (p. ej. para ver la ficha) y se restaura al volver.
+const CLAVE_CHAT = 'whatsappInbox.chat';
+let ultimoChat: string | null = null;
+function leerUltimoChat(): string | null {
+    if (ultimoChat) return ultimoChat;
+    try { return sessionStorage.getItem(CLAVE_CHAT); } catch { return null; }
+}
+function guardarUltimoChat(t: string | null) {
+    ultimoChat = t;
+    try { if (t) sessionStorage.setItem(CLAVE_CHAT, t); else sessionStorage.removeItem(CLAVE_CHAT); } catch { /* sin storage */ }
 }
 
 function formatTelefono(t: string): string {
@@ -139,7 +185,7 @@ function validarArchivo(f: File): string | null {
     return null;
 }
 
-type Filtro = 'todas' | 'noLeidas' | 'derivadas' | 'sintomas' | 'archivos' | 'prospectos' | 'humano' | 'mias' | 'atendidas' | 'linea1' | 'linea2';
+type Filtro = 'todas' | 'noLeidas' | 'derivadas' | 'sintomas' | 'archivos' | 'prospectos' | 'noContestaron' | 'humano' | 'mias' | 'atendidas' | 'linea1' | 'linea2';
 
 // Línea 2 = 381 210-0355. Las conversaciones sin dato son de la línea 1 (anteriores a la segunda línea).
 const esLinea2 = (c: WhatsAppConversacion) => c.linea === WHATSAPP_LINEA_2;
@@ -151,6 +197,7 @@ const FILTROS: { id: Filtro; label: string }[] = [
     { id: 'sintomas', label: 'Síntomas' },
     { id: 'archivos', label: 'Archivos' },
     { id: 'prospectos', label: 'Prospectos' },
+    { id: 'noContestaron', label: 'No contestaron' },
     { id: 'humano', label: 'En curso' },
     { id: 'mias', label: 'Mías' },
     { id: 'atendidas', label: 'Atendidas' },
@@ -171,6 +218,8 @@ function aplicaFiltro(c: WhatsAppConversacion, f: Filtro, email: string): boolea
         case 'sintomas': return c.derivado && c.estado !== 'atendida' && infoDerivacion(c.derivadoMotivo).urgente;
         case 'archivos': return c.derivado && c.estado !== 'atendida' && esDerivacionArchivo(c.derivadoMotivo);
         case 'prospectos': return c.tipoContacto === 'prospecto';
+        // Escribieron pero no quedaron como prospecto ni como paciente.
+        case 'noContestaron': return c.tipoContacto === 'desconocido' && !c.idPaciente && !c.idContacto;
         case 'humano': return c.modo === 'humano' && c.estado !== 'atendida';
         case 'mias': return c.asignadoAEmail === email || (c.modo === 'humano' && c.atendidoPorEmail === email);
         case 'atendidas': return c.estado === 'atendida';
@@ -181,10 +230,10 @@ function aplicaFiltro(c: WhatsAppConversacion, f: Filtro, email: string): boolea
 }
 
 // ─── Subcomponentes ─────────────────────────────────────────────────────────
-function Avatar({ c, size = 'w-11 h-11 text-sm' }: { c: WhatsAppConversacion; size?: string }) {
+function Avatar({ c, nombre, size = 'w-11 h-11 text-sm' }: { c: WhatsAppConversacion; nombre: string; size?: string }) {
     return (
         <div className={`relative flex-shrink-0 ${size} rounded-full ${colorAvatar(c.telefono)} text-white font-semibold flex items-center justify-center`}>
-            {iniciales(nombreDe(c))}
+            {iniciales(nombre)}
             {c.canal === 'instagram' && (
                 <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-gradient-to-tr from-amber-400 via-pink-500 to-purple-600 border-2 border-white" title="Instagram" />
             )}
@@ -237,16 +286,22 @@ function Adjunto({ m, onAbrirImagen }: { m: WhatsAppMensaje; onAbrirImagen: (url
 // ─── Componente principal ───────────────────────────────────────────────────
 interface Props {
     onSelectPatient?: (idPaciente: string) => void;
+    telefonoInicial?: string | null; // chat pedido desde otra pantalla (ficha, prospectos…)
+    onTelefonoInicialUsado?: () => void;
 }
 
-export default function WhatsAppInbox({ onSelectPatient }: Props) {
+export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTelefonoInicialUsado }: Props) {
     const authContext = useContext(AuthContext);
     const email = authContext?.user?.email ?? '';
 
     const [conversaciones, setConversaciones] = useState<WhatsAppConversacion[]>([]);
     const [equipo, setEquipo] = useState<Profesional[]>([]);
     const [plantillas, setPlantillas] = useState<MessageTemplate[]>([]);
-    const [seleccionada, setSeleccionada] = useState<string | null>(null);
+    const [seleccionada, setSeleccionada] = useState<string | null>(() => telefonoInicial ?? leerUltimoChat());
+    const [nombres, setNombres] = useState<NombresFichas>({ pacientes: {}, contactos: {} });
+    // Prospecto que se está convirtiendo (se guarda aparte: al crearse la ficha, el chat deja de ser prospecto).
+    const [convirtiendo, setConvirtiendo] = useState<{ prospecto: ProspectoBot; telefono: string } | null>(null);
+    const [exportando, setExportando] = useState(false);
     const [mensajes, setMensajes] = useState<WhatsAppMensaje[]>([]);
     const [cargandoMensajes, setCargandoMensajes] = useState(false);
     const [borrador, setBorrador] = useState('');
@@ -316,6 +371,42 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
         api.getMessageTemplates().then(setPlantillas).catch(() => {});
         return () => { clearInterval(id); clearInterval(idPr); };
     }, []);
+
+    // Nombres de ficha / prospecto de los chats de la lista. Se piden en lote solo los que faltan,
+    // y se refrescan cada minuto porque el bot va completando los datos del prospecto.
+    const nombresPedidosRef = useRef<Set<string>>(new Set());
+    const cargarNombres = (convs: WhatsAppConversacion[], todos = false) => {
+        if (todos) nombresPedidosRef.current = new Set();
+        const pedidos = nombresPedidosRef.current;
+        const idsPac = [...new Set(convs.map(c => c.idPaciente).filter((id): id is string => !!id && !pedidos.has(`p:${id}`)))];
+        const idsCon = [...new Set(convs.map(c => c.idContacto).filter((id): id is string => !!id && !pedidos.has(`c:${id}`)))];
+        if (idsPac.length === 0 && idsCon.length === 0) return;
+        idsPac.forEach(id => pedidos.add(`p:${id}`));
+        idsCon.forEach(id => pedidos.add(`c:${id}`));
+        api.getNombresContactosWhatsApp(idsPac, idsCon)
+            .then(r => setNombres(prev => ({ pacientes: { ...prev.pacientes, ...r.pacientes }, contactos: { ...prev.contactos, ...r.contactos } })))
+            .catch(() => { idsPac.forEach(id => pedidos.delete(`p:${id}`)); idsCon.forEach(id => pedidos.delete(`c:${id}`)); });
+    };
+    const conversacionesRef = useRef<WhatsAppConversacion[]>([]);
+    conversacionesRef.current = conversaciones;
+    useEffect(() => { cargarNombres(conversaciones); }, [conversaciones]);
+    useEffect(() => {
+        const id = setInterval(() => cargarNombres(conversacionesRef.current, true), 60000);
+        return () => clearInterval(id);
+    }, []);
+
+    // Recordar el chat abierto para volver a él (p. ej. después de ver la ficha del paciente).
+    useEffect(() => { guardarUltimoChat(seleccionada); }, [seleccionada]);
+
+    // Chat pedido desde otra pantalla (ficha médica, listado de prospectos).
+    useEffect(() => {
+        if (!telefonoInicial) return;
+        setVista('chats');
+        setFiltro('todas');
+        setBusqueda('');
+        handleSeleccionar(telefonoInicial);
+        onTelefonoInicialUsado?.();
+    }, [telefonoInicial]);
 
     useEffect(() => {
         if (!seleccionada) return;
@@ -424,6 +515,15 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
         return conversaciones.find(c => ult10(c.telefono) === ult10(telefono))?.telefono ?? null;
     };
 
+    // El prospecto / paciente abierto tiene los datos más frescos (el bot los completa durante la charla).
+    const nombresVista = useMemo<NombresFichas>(() => {
+        const r: NombresFichas = { pacientes: { ...nombres.pacientes }, contactos: { ...nombres.contactos } };
+        if (prospecto) r.contactos[prospecto.idContacto] = { nombres: prospecto.nombres ?? '', apellido: prospecto.apellido ?? '' };
+        if (resumenPaciente && idPacienteActual) r.pacientes[idPacienteActual] = { nombres: resumenPaciente.nombres ?? '', apellido: resumenPaciente.apellido ?? '' };
+        return r;
+    }, [nombres, prospecto, resumenPaciente, idPacienteActual]);
+    const nombreChat = (c: WhatsAppConversacion) => nombreDe(c, nombresVista);
+
     const conteos = useMemo(() => {
         const r = {} as Record<Filtro, number>;
         FILTROS.forEach(f => { r[f.id] = conversaciones.filter(c => aplicaFiltro(c, f.id, email)).length; });
@@ -437,10 +537,11 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
             if (!aplicaFiltro(c, filtro, email)) return false;
             if (!q) return true;
             return (c.nombreContacto ?? '').toLowerCase().includes(q)
+                || nombreDe(c, nombresVista).toLowerCase().includes(q)
                 || (qDigitos.length > 0 && c.telefono.includes(qDigitos))
                 || (c.ultimoMensaje ?? '').toLowerCase().includes(q);
         });
-    }, [conversaciones, filtro, busqueda, email]);
+    }, [conversaciones, filtro, busqueda, email, nombresVista]);
 
     // Pacientes que coinciden con la búsqueda (aunque nunca hayan escrito): permiten iniciar un chat.
     useEffect(() => {
@@ -516,7 +617,7 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
     };
 
     const insertarPlantilla = (p: MessageTemplate) => {
-        const primerNombre = (convActual?.nombreContacto ?? '').trim().split(/\s+/)[0] ?? '';
+        const primerNombre = nombreParaPlantilla;
         const texto = p.text.replace(/\{nombre\}|\[nombre\]/gi, primerNombre);
         setBorrador(prev => (prev.trim() === '/' || !prev.trim()) ? texto : `${prev}\n${texto}`);
         setVerPlantillas(false);
@@ -561,6 +662,42 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
         if (nombre === null) return;
         accion(() => api.setNombreContactoWhatsApp(seleccionada, nombre), 'No se pudo cambiar el nombre.');
     };
+    // Convertir el prospecto en paciente: el mismo modal que usa el listado de prospectos.
+    // Apenas se crea la ficha, la conversación queda asociada a ella.
+    const onPacienteCreado = (telefono: string) => (p: { idPaciente: string }) => {
+        accion(() => api.vincularConversacionWhatsAppPaciente(telefono, p.idPaciente), 'La ficha se creó, pero no se pudo asociar la conversación.');
+    };
+
+    // CSV de los contactos que escribieron y no quedaron como prospecto ni paciente.
+    const exportarNoContestaron = async () => {
+        const lista = conversaciones.filter(c => aplicaFiltro(c, 'noContestaron', email));
+        if (lista.length === 0 || exportando) return;
+        setExportando(true);
+        try {
+            const primeros = await api.getPrimerosMensajesWhatsApp(lista.map(c => c.telefono));
+            const celda = (v: string) => `"${v.replace(/"/g, '""').replace(/\r?\n/g, ' ')}"`;
+            const filas = lista.map(c => {
+                const m = primeros[c.telefono];
+                const texto = m ? (m.texto || `[${m.tipo}]`) : '';
+                const fecha = m ? new Date(m.fecha).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+                return [c.canal === 'instagram' ? c.telefono : formatTelefono(c.telefono), texto, fecha, lineaDe(c)].map(celda).join(';');
+            });
+            const csv = '﻿' + [['Número', 'Primer mensaje', 'Fecha', 'Línea / canal'].map(celda).join(';'), ...filas].join('\r\n');
+            const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `no-contestaron-${new Date().toISOString().slice(0, 10)}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (e: any) {
+            window.alert(e?.message ?? 'No se pudo exportar el listado.');
+        } finally {
+            setExportando(false);
+        }
+    };
+
     const destrabarBot = () => seleccionada && accion(() => api.reiniciarIntentosBotWhatsApp(seleccionada), 'No se pudo reiniciar el bot.');
     const cambiarBaja = async (noContactar: boolean) => {
         if (!prospecto) return;
@@ -576,8 +713,29 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
         finally { setConfirmandoTurno(null); }
     };
 
-    // Nombre de pila para la plantilla de inicio: el de la ficha si está identificado, si no el del perfil de WhatsApp.
-    const nombreParaPlantilla = (resumenPaciente?.nombres || convActual?.nombreContacto || '').trim().split(/\s+/)[0] ?? '';
+    // Nombre de pila para las plantillas: el de la ficha / prospecto. Nunca el del perfil de WhatsApp (Pedidos 19/11, 1.3).
+    const nombreParaPlantilla = capitalizar((resumenPaciente?.nombres || prospecto?.nombres || '').trim().split(/\s+/)[0] ?? '');
+    const inputIndicacionesRef = useRef<HTMLInputElement>(null);
+    const [enviandoIndicaciones, setEnviandoIndicaciones] = useState(false);
+    // Envío de indicaciones (plantilla aprobada con un PDF): sirve aunque la ventana de 24 h esté cerrada.
+    const enviarIndicaciones = async (pdf: File | undefined) => {
+        if (!seleccionada || !pdf || enviandoIndicaciones) return;
+        if (pdf.type !== 'application/pdf') { setError('Las indicaciones se envían en PDF.'); return; }
+        const nombre = nombreParaPlantilla || 'paciente';
+        if (!window.confirm(`Se le envía "${pdf.name}" con este mensaje (plantilla aprobada por WhatsApp):\n\n${textoPlantillaIndicaciones(nombre)}\n\n¿Enviar?`)) return;
+        setEnviandoIndicaciones(true);
+        setError(null);
+        try {
+            await api.enviarIndicacionesPdfWhatsApp(seleccionada, nombre, email, pdf);
+            pegadoAbajoRef.current = true;
+            await Promise.all([cargarMensajes(seleccionada), cargarConversaciones()]);
+        } catch (e: any) {
+            setError(e?.message ?? 'No se pudieron enviar las indicaciones.');
+        } finally {
+            setEnviandoIndicaciones(false);
+            if (inputIndicacionesRef.current) inputIndicacionesRef.current.value = '';
+        }
+    };
     const enviarInicio = async () => {
         if (!seleccionada || enviandoInicio) return;
         const nombre = nombreParaPlantilla || 'paciente';
@@ -675,6 +833,15 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
                             </button>
                         ))}
                     </div>
+                    {filtro === 'noContestaron' && (
+                        <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                            <span>Escribieron y no quedaron como prospecto ni paciente.</span>
+                            <button onClick={exportarNoContestaron} disabled={exportando || conteos.noContestaron === 0}
+                                className="flex-shrink-0 flex items-center gap-1 font-semibold text-sky-700 bg-sky-50 border border-sky-200 hover:bg-sky-100 disabled:opacity-50 rounded-md px-2 py-1">
+                                <Svg d={I.download} className="w-3.5 h-3.5" />{exportando ? 'Exportando…' : 'Exportar CSV'}
+                            </button>
+                        </div>
+                    )}
                 </div>
 
                 <div className="flex-grow overflow-y-auto">
@@ -693,17 +860,20 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
                     {conversacionesFiltradas.map(c => {
                         const activa = c.telefono === seleccionada;
                         const noLeida = esNoLeida(c);
+                        const nombre = nombreChat(c);
+                        const secundario = nombreSecundario(c, nombresVista);
                         return (
                             <button
                                 key={c.telefono}
                                 onClick={() => handleSeleccionar(c.telefono)}
                                 className={`w-full text-left px-4 py-3 flex gap-3 border-l-4 transition-colors ${activa ? 'bg-sky-50 border-sky-500' : 'border-transparent hover:bg-slate-50'}`}
                             >
-                                <Avatar c={c} />
+                                <Avatar c={c} nombre={nombre} />
                                 <div className="flex-grow min-w-0">
                                     <div className="flex items-baseline justify-between gap-2">
                                         <span className="flex items-center gap-1.5 min-w-0">
-                                            <span className={`truncate text-[15px] ${noLeida ? 'font-bold text-slate-900' : 'font-medium text-slate-800'}`}>{nombreDe(c)}</span>
+                                            <span className={`truncate text-[15px] ${noLeida ? 'font-bold text-slate-900' : 'font-medium text-slate-800'}`}>{nombre}</span>
+                                            {secundario && <span className="truncate text-[11px] text-slate-400 min-w-0" title="Nombre del perfil de WhatsApp">~{secundario}</span>}
                                             <span className={`flex-shrink-0 text-[9px] font-bold uppercase tracking-wide px-1 py-px rounded ${TIPO_CONTACTO[c.tipoContacto].clase}`}>{TIPO_CONTACTO[c.tipoContacto].label}</span>
                                             {esLinea2(c) && <span className="flex-shrink-0 text-[9px] font-bold uppercase tracking-wide px-1 py-px rounded bg-teal-100 text-teal-700" title={`Escribió a la línea 2 (${WHATSAPP_LINEAS[WHATSAPP_LINEA_2].numero})`}>L2</span>}
                                         </span>
@@ -716,10 +886,19 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
                                             {noLeida && <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />}
                                         </span>
                                     </div>
-                                    {c.asignadoAEmail && (
-                                        <span className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
-                                            <Svg d={I.user} className="w-3 h-3" />
-                                            {c.asignadoAEmail === email ? 'Asignada a vos' : nombreProfesional(equipo.find(p => p.email === c.asignadoAEmail)) || c.asignadoAEmail}
+                                    {((c.modo === 'humano' && c.atendidoPorEmail) || c.asignadoAEmail) && (
+                                        <span className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                                            {c.modo === 'humano' && c.atendidoPorEmail && (
+                                                <span className="flex-shrink-0 text-[10px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-100 px-1.5 py-px rounded" title={c.atendidoPorEmail}>
+                                                    Tomada por {nombreCorto(c.atendidoPorEmail, email, equipo)}
+                                                </span>
+                                            )}
+                                            {c.asignadoAEmail && (
+                                                <span className="text-[11px] text-slate-400 flex items-center gap-1 truncate">
+                                                    <Svg d={I.user} className="w-3 h-3 flex-shrink-0" />
+                                                    {c.asignadoAEmail === email ? 'Asignada a vos' : nombreProfesional(equipo.find(p => p.email === c.asignadoAEmail)) || c.asignadoAEmail}
+                                                </span>
+                                            )}
                                         </span>
                                     )}
                                 </div>
@@ -785,9 +964,12 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
                             <button onClick={() => setSeleccionada(null)} className="md:hidden p-1 -ml-1 text-slate-500 hover:text-slate-800" title="Volver">
                                 <Svg d={I.back} />
                             </button>
-                            <Avatar c={convActual} size="w-10 h-10 text-sm" />
+                            <Avatar c={convActual} nombre={nombreChat(convActual)} size="w-10 h-10 text-sm" />
                             <button onClick={() => setPanelInfo(v => !v)} className="min-w-0 flex-grow text-left">
-                                <p className="text-[15px] font-semibold text-slate-800 truncate">{nombreDe(convActual)}</p>
+                                <p className="text-[15px] font-semibold text-slate-800 truncate">{nombreChat(convActual)}</p>
+                                {nombreSecundario(convActual, nombresVista) && (
+                                    <p className="text-[11px] text-slate-400 truncate -mt-0.5" title="Nombre del perfil de WhatsApp">~{nombreSecundario(convActual, nombresVista)}</p>
+                                )}
                                 <p className="text-xs text-slate-500 truncate">
                                     {convActual.modo === 'humano'
                                         ? `Atendida por ${atendidoPor ? nombreProfesional(atendidoPor) : 'secretaría'}`
@@ -915,6 +1097,14 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
                                     </button>
                                 </div>
                             )}
+                            <div className="px-4 py-1.5 border-b border-slate-200 flex justify-end">
+                                <input ref={inputIndicacionesRef} type="file" accept="application/pdf" className="hidden" onChange={e => enviarIndicaciones(e.target.files?.[0])} />
+                                <button onClick={() => inputIndicacionesRef.current?.click()} disabled={enviandoIndicaciones}
+                                    title="Envía un PDF con la plantilla aprobada de indicaciones (funciona aunque pasaron más de 24 h)"
+                                    className="text-[11px] font-semibold text-sky-700 hover:text-sky-900 disabled:opacity-60">
+                                    {enviandoIndicaciones ? 'Enviando indicaciones…' : '📄 Enviar indicaciones (PDF)'}
+                                </button>
+                            </div>
                             {ventana.abierta && ventana.restanteMs > 0 && ventana.restanteMs < 3 * 3600 * 1000 && (
                                 <div className="px-4 py-1.5 text-[11px] text-slate-600 bg-slate-100 border-b border-slate-200">
                                     La ventana de respuesta de WhatsApp cierra en {Math.max(1, Math.round(ventana.restanteMs / 60000))} min.
@@ -1038,14 +1228,19 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
             {convActual && panelInfo && (
                 <aside className="hidden lg:flex w-72 xl:w-80 flex-shrink-0 border-l border-slate-200 flex-col overflow-y-auto bg-white">
                     <div className="p-5 flex flex-col items-center text-center border-b border-slate-100">
-                        <Avatar c={convActual} size="w-20 h-20 text-2xl" />
+                        <Avatar c={convActual} nombre={nombreChat(convActual)} size="w-20 h-20 text-2xl" />
                         <p className="mt-3 text-base font-semibold text-slate-800 flex items-center gap-1.5">
-                            {nombreDe(convActual)}
+                            {nombreChat(convActual)}
                             <button onClick={editarNombre} className="text-slate-400 hover:text-sky-600" title="Editar nombre">
                                 <Svg d={I.pencil} className="w-3.5 h-3.5" />
                             </button>
                         </p>
-                        <a href={`tel:+${convActual.telefono}`} className="text-sm text-slate-500 hover:text-sky-600">{formatTelefono(convActual.telefono)}</a>
+                        {nombreChat(convActual) !== formatTelefono(convActual.telefono) && (
+                            <a href={`tel:+${convActual.telefono}`} className="text-sm text-slate-500 hover:text-sky-600">{formatTelefono(convActual.telefono)}</a>
+                        )}
+                        {nombreSecundario(convActual, nombresVista) && (
+                            <p className="text-xs text-slate-400" title="Nombre del perfil de WhatsApp">~{nombreSecundario(convActual, nombresVista)}</p>
+                        )}
                         <div className="mt-2 flex gap-1.5 items-center">
                             <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${convActual.canal === 'instagram' ? 'bg-pink-100 text-pink-700' : 'bg-emerald-100 text-emerald-700'}`}>
                                 {convActual.canal === 'instagram' ? 'Instagram' : `WhatsApp · ${esLinea2(convActual) ? 'Línea 2' : 'Línea 1'}`}
@@ -1152,6 +1347,10 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
                                             ? `Faltan para pre-reservar: ${faltan.map(f => f.label.toLowerCase()).join(', ')}.`
                                             : 'Datos completos: el bot puede ofrecer cupos de primera consulta.'}
                                     </p>
+                                    <button onClick={() => setConvirtiendo({ prospecto, telefono: convActual.telefono })}
+                                        className="mt-2 w-full px-3 py-2 rounded-lg text-sm font-semibold text-white bg-green-600 hover:bg-green-700">
+                                        Convertir en paciente
+                                    </button>
 
                                     {prospecto.noContactar ? (
                                         <div className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800">
@@ -1255,6 +1454,24 @@ export default function WhatsAppInbox({ onSelectPatient }: Props) {
                 </aside>
             )}
             </div>
+
+            {convirtiendo && (
+                <NewPatientModal
+                    onClose={() => setConvirtiendo(null)}
+                    onCreated={onPacienteCreado(convirtiendo.telefono)}
+                    onSuccess={() => { setConvirtiendo(null); cargarConversaciones(); }}
+                    initialData={{
+                        apellido: convirtiendo.prospecto.apellido ?? '',
+                        nombres: convirtiendo.prospecto.nombres ?? '',
+                        telefono: convirtiendo.prospecto.telefono || convirtiendo.telefono,
+                        dni: convirtiendo.prospecto.dni ?? '',
+                        fechaNacimiento: convirtiendo.prospecto.fechaNacimiento ?? '',
+                        obraSocial: convirtiendo.prospecto.obraSocial ?? '',
+                        nroAfiliado: convirtiendo.prospecto.nroAfiliado ?? '',
+                    }}
+                    prospectoId={convirtiendo.prospecto.idContacto}
+                />
+            )}
 
             {lightbox && (
                 <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4" onClick={() => setLightbox(null)}>

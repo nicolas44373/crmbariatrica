@@ -27,6 +27,7 @@ const ETIQUETAS_DERIVACION: { prefijo: string; corto: string; clase: string; urg
     { prefijo: 'Consulta de precios', corto: 'Precio', clase: 'bg-amber-100 text-amber-800' },
     { prefijo: 'Consulta de cobertura', corto: 'Cobertura', clase: 'bg-yellow-100 text-yellow-800' },
     { prefijo: 'Archivo recibido', corto: 'Archivo', clase: 'bg-teal-100 text-teal-700' },
+    { prefijo: 'Sin respuesta', corto: 'Sin respuesta', clase: 'bg-slate-200 text-slate-700' },
     { prefijo: 'Dice ser paciente, no encontrado', corto: 'No encontrado', clase: 'bg-orange-100 text-orange-800' },
     { prefijo: 'Pedido del Dr. Brahin', corto: 'Dr. Brahin', clase: 'bg-violet-100 text-violet-700' },
     { prefijo: 'Fallo de agenda', corto: 'Fallo agenda', clase: 'bg-rose-100 text-rose-700' },

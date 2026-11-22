@@ -2,6 +2,7 @@ import React, { useState, useEffect, useContext, useCallback, useMemo, useRef } 
 import { createPortal } from 'react-dom';
 import { PacienteCompleto, EtiquetaFlujo, UserRole, CirugiaTipo, Profesional, Turno, ConfiguracionGeneral, DiaSemana, TurnoConPaciente, EstadoTurnoDia, PacienteFiliatorio, HistoriaClinicaEstatica, TipoEstudio, EvolucionClinica, EstudioRealizado, ResultadoLaboratorio, PlantillaLaboratorioParametro, CirugiaInfo, TipoCirugiaBariatrica, NutricionInfo, PsicologiaInfo, InformeClinico, Task, Priority, PostOpStage } from '../types';
 import { api } from '../services/mockApi';
+import type { DestinoChatWhatsApp } from '../services/supabaseApi';
 import { AuthContext } from '../App';
 import { ETIQUETAS_FLUJO, PROFESIONALES, DIAS_SEMANA_MAP, ESTADO_TURNO_MAP, COMORBILIDADES_PREDEFINIDAS, COMORBILIDADES_CATEGORIZADAS, TIPOS_ESTUDIO, TIPOS_CIRUGIA_BARIATRICA } from '../constants';
 import { GoogleGenAI } from "@google/genai";
@@ -862,6 +863,7 @@ const ModalForm = ({ children, onSave, onCancel, isSaving }: ModalFormProps) => 
 interface PatientDossierProps {
   patientId: string;
   onBack: () => void;
+  onAbrirWhatsApp?: (destino: DestinoChatWhatsApp) => void;
 }
 
 const EvolucionItem = ({ evolucion, allProfesionales, user, onEdit }: {
@@ -1370,7 +1372,7 @@ const getFileNameFromUrl = (url: string) => {
     return url;
 };
 
-export default function PatientDossier({ patientId, onBack }: PatientDossierProps) {
+export default function PatientDossier({ patientId, onBack, onAbrirWhatsApp }: PatientDossierProps) {
     const authContext = useContext(AuthContext);
     const [paciente, setPaciente] = useState<PacienteCompleto | null>(null);
     const [isLoading, setIsLoading] = useState(true);
@@ -2601,25 +2603,18 @@ export default function PatientDossier({ patientId, onBack }: PatientDossierProp
                                 Pedidos / Recetas
                             </button>
                             
-                            {/* Standalone WhatsApp Action */}
-                            <a 
-                                href={`https://wa.me/${(() => {
-                                    const clean = filiatorio.telefono.replace(/\D/g, '');
-                                    return clean.startsWith('54') ? clean : ('549' + clean);
-                                })()}?text=${encodeURIComponent(
-                                    paciente.carpeta 
-                                        ? `Hola ${filiatorio.nombres}, te escribimos para informarte que el estado de tu carpeta quirúrgica es: ${paciente.carpeta.trackingState}.`
-                                        : `Hola ${filiatorio.nombres}, te escribimos de Plenus para saludarte y coordinar tus próximas consultas.`
-                                )}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
+                            {/* WhatsApp: abre el chat del paciente en el inbox del CRM (los chats nuevos salen por la línea 1) */}
+                            <button
+                                type="button"
+                                onClick={() => onAbrirWhatsApp?.({ telefono: filiatorio.telefono, idPaciente: filiatorio.idPaciente, nombres: filiatorio.nombres, apellido: filiatorio.apellido })}
+                                title="Abrir el chat en WhatsApp del CRM"
                                 className="flex items-center gap-1 bg-[#25D366] hover:bg-[#20ba5a] text-white px-2.5 py-1.5 rounded-md font-semibold text-xs transition-colors"
                             >
                                 <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
                                     <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946C.06 5.348 5.397.01 12.008.01c3.202.001 6.212 1.246 8.477 3.514 2.266 2.268 3.507 5.28 3.505 8.484-.004 6.657-5.34 11.997-11.953 11.997-2.005-.001-3.973-.502-5.724-1.455L0 24zm6.59-4.846c1.6.95 3.188 1.449 4.825 1.451 5.436 0 9.86-4.42 9.864-9.864.002-2.637-1.03-5.115-2.905-6.99-1.876-1.875-4.353-2.904-6.992-2.905C6.009 1.846 1.58 6.27 1.576 11.71c-.001 1.712.464 3.385 1.348 4.908l-.99 3.616 3.713-.974z"/>
                                 </svg>
                                 WhatsApp
-                            </a>
+                            </button>
 
                             {/* Surgical Folder State Action */}
                             {filiatorio.modalidadCobertura !== 'Particular' && 

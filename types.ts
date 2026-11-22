@@ -459,6 +459,7 @@ export interface ContactoCRM {
     modalidadCobertura?: string;
     cgOperado?: boolean;
     tiProfesionalEmail?: string;
+    idTurnoPrereserva?: string | null; // prospecto con pre-reserva del bot
 }
 
 // ─── WHATSAPP INBOX ──────────────────────────────────────────────────────────

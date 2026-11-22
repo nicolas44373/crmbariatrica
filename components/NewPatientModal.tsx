@@ -10,6 +10,8 @@ interface NewPatientModalProps {
     onSuccess: (newPatient: PacienteFiliatorio) => void;
     initialData?: Partial<Omit<PacienteFiliatorio, 'idPaciente'>>;
     prospectoId?: string;
+    // Se llama apenas se crea la ficha (antes del paso de agendar turno en una conversión).
+    onCreated?: (newPatient: PacienteFiliatorio) => void;
 }
 
 type NewPatientData = Omit<PacienteFiliatorio, 'idPaciente' | 'etiquetaPrincipalActiva' | 'fechaCirugia' | 'tipoCirugia'>;
@@ -19,7 +21,7 @@ const ChevronRightIconSmall = () => (<svg xmlns="http://www.w3.org/2000/svg" fil
 type AvailabilityStatus = 'disponible' | 'completo' | 'bloqueado' | 'pasado' | 'no-laboral';
 
 
-export default function NewPatientModal({ onClose, onSuccess, initialData = {}, prospectoId }: NewPatientModalProps) {
+export default function NewPatientModal({ onClose, onSuccess, initialData = {}, prospectoId, onCreated }: NewPatientModalProps) {
     const authContext = useContext(AuthContext);
     const [step, setStep] = useState(1);
     const [newlyCreatedPatient, setNewlyCreatedPatient] = useState<PacienteFiliatorio | null>(null);
@@ -126,6 +128,7 @@ export default function NewPatientModal({ onClose, onSuccess, initialData = {}, 
         try {
             const newPatient = await api.createPaciente(cleanedData as any, user.rol, prospectoId);
             setNewlyCreatedPatient(newPatient);
+            onCreated?.(newPatient);
             if (isConversion) {
                 setStep(2); // Go to scheduling
             } else {
