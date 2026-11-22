@@ -159,6 +159,7 @@ function mapPaciente(row: any): PacienteFiliatorio {
     modalidadCobertura: row.modalidad_cobertura ?? 'Obra Social',
     cgOperado: row.cg_operado ?? false,
     tiProfesionalEmail: row.ti_profesional_email ?? '',
+    notasBot: row.notas_bot ?? '',
   };
 }
 

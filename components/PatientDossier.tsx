@@ -573,6 +573,18 @@ const FichaModal = ({ paciente, equipoAsignado, allProfesionales, onClose, onEdi
                             </div>
                         </div>
                     )}
+
+                    {filiatorio.notasBot && (
+                        <div>
+                            <h3 className="text-lg font-semibold text-slate-700 border-b pb-2 mb-2 mt-4">Notas del bot</h3>
+                            <p className="text-xs text-slate-500 mb-3 -mt-2">Lo que el paciente le contó al bot de WhatsApp y conviene tener en cuenta (por ejemplo, una fecha de control indicada por un profesional).</p>
+                            <ul className="space-y-1.5 text-sm text-slate-800">
+                                {filiatorio.notasBot.split('\n').filter(Boolean).reverse().map((n, i) => (
+                                    <li key={i} className="bg-amber-50 border border-amber-100 rounded-md px-3 py-1.5">{n}</li>
+                                ))}
+                            </ul>
+                        </div>
+                    )}
                 </div>
             </div>
         </div>

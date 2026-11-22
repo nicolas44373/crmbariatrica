@@ -74,6 +74,7 @@ export interface PacienteFiliatorio {
   modalidadCobertura?: string;
   cgOperado?: boolean;
   tiProfesionalEmail?: string;
+  notasBot?: string; // notas que deja el bot de WhatsApp (anotar_en_ficha), una por línea con fecha
 }
 
 // Corresponds to: Tabla 2: HISTORIA_CLINICA_ESTATICA
