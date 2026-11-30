@@ -41,6 +41,81 @@ function agruparConsecutivas(fechas: string[]): string[][] {
 }
 
 const fmtRango = (g: string[]) => g.length === 1 ? fmtFecha(g[0]) : `${fmtFecha(g[0])} al ${fmtFecha(g[g.length - 1])} (${g.length} días)`;
+// Días sueltos o rangos: "02/01 al 06/01 (5 días), 12/01" — total al final.
+const fmtSeleccion = (fechas: string[]) => {
+    const grupos = agruparConsecutivas(fechas);
+    if (grupos.length === 1) return fmtRango(grupos[0]);
+    return `${grupos.map(g => g.length === 1 ? fmtFecha(g[0]) : `${fmtFecha(g[0])} al ${fmtFecha(g[g.length - 1])}`).join(', ')} (${fechas.length} días)`;
+};
+
+const DIAS_CORTOS = ['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'];
+const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+
+// Calendario para elegir varios días: click marca/desmarca un día; Shift+click marca todos los días entre el último
+// marcado y ese. Muestra en gris los días ya bloqueados para ese profesional y en ámbar los feriados/cierres del centro.
+export function CalendarioSeleccion({ seleccion, onCambio, hoy, estadoDia }: {
+    seleccion: Set<string>;
+    onCambio: (s: Set<string>) => void;
+    hoy: string;
+    estadoDia: (fecha: string) => { bloqueado?: string | null; noAtiende?: boolean };
+}) {
+    const [mes, setMes] = useState(() => hoy.slice(0, 7)); // 'YYYY-MM'
+    const [ultimo, setUltimo] = useState<string | null>(null);
+    const [anio, m] = mes.split('-').map(Number);
+    const primero = new Date(Date.UTC(anio, m - 1, 1));
+    const offset = (primero.getUTCDay() + 6) % 7; // semana empieza el lunes
+    const diasMes = new Date(Date.UTC(anio, m, 0)).getUTCDate();
+    const celdas: (string | null)[] = [...Array(offset).fill(null),
+        ...Array.from({ length: diasMes }, (_, i) => `${mes}-${String(i + 1).padStart(2, '0')}`)];
+    const moverMes = (d: number) => { const x = new Date(Date.UTC(anio, m - 1 + d, 1)); setMes(x.toISOString().slice(0, 7)); };
+
+    const click = (f: string, shift: boolean) => {
+        const n = new Set(seleccion);
+        if (shift && ultimo) {
+            const [a, b] = ultimo < f ? [ultimo, f] : [f, ultimo];
+            fechasEnRango(a, b).filter(x => x >= hoy).forEach(x => n.add(x));
+        } else if (n.has(f)) n.delete(f);
+        else n.add(f);
+        setUltimo(f);
+        onCambio(n);
+    };
+
+    return (
+        <div className="border border-slate-200 rounded-xl p-3 select-none">
+            <div className="flex items-center justify-between mb-2">
+                <button onClick={() => moverMes(-1)} disabled={mes <= hoy.slice(0, 7)} className="px-2 py-1 rounded hover:bg-slate-100 disabled:opacity-30">‹</button>
+                <span className="text-sm font-semibold text-slate-700">{MESES[m - 1]} {anio}</span>
+                <button onClick={() => moverMes(1)} className="px-2 py-1 rounded hover:bg-slate-100">›</button>
+            </div>
+            <div className="grid grid-cols-7 gap-1 text-center">
+                {DIAS_CORTOS.map(d => <div key={d} className="text-[11px] font-semibold text-slate-400 py-1">{d}</div>)}
+                {celdas.map((f, i) => {
+                    if (!f) return <div key={`v${i}`} />;
+                    const pasado = f < hoy;
+                    const sel = seleccion.has(f);
+                    const { bloqueado, noAtiende } = estadoDia(f);
+                    const cls = pasado ? 'text-slate-300 cursor-not-allowed'
+                        : sel ? 'bg-red-600 text-white font-semibold'
+                        : bloqueado ? 'bg-slate-200 text-slate-500 line-through'
+                        : noAtiende ? 'text-slate-400 hover:bg-slate-100'
+                        : 'text-slate-700 hover:bg-red-50';
+                    return (
+                        <button key={f} disabled={pasado} onClick={e => click(f, e.shiftKey)}
+                            title={bloqueado ? `Ya bloqueado: ${bloqueado}` : noAtiende ? 'El profesional no atiende ese día' : ''}
+                            className={`py-1.5 rounded-lg text-sm transition-colors ${cls}`}>
+                            {Number(f.slice(8))}
+                        </button>
+                    );
+                })}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-[11px] text-slate-500">
+                <span><span className="inline-block w-3 h-3 rounded bg-red-600 align-middle mr-1" />Seleccionado</span>
+                <span><span className="inline-block w-3 h-3 rounded bg-slate-200 align-middle mr-1" />Ya bloqueado</span>
+                <span>Shift + click: marca todos los días intermedios</span>
+            </div>
+        </div>
+    );
+}
 
 function ListaTurnosAfectados({ turnos, equipo, titulo }: { turnos: TurnoAfectado[]; equipo: Profesional[]; titulo: string }) {
     if (turnos.length === 0) return <p className="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">No hay turnos dados en lo que se bloquea.</p>;
@@ -68,7 +143,7 @@ function ListaTurnosAfectados({ turnos, equipo, titulo }: { turnos: TurnoAfectad
     );
 }
 
-export default function BloquearAgendaModal({ onClose, onCambio }: { onClose: () => void; onCambio?: () => void }) {
+export default function BloquearAgendaModal({ onClose, onCambio, profesionalInicial }: { onClose: () => void; onCambio?: () => void; profesionalInicial?: string }) {
     const user = useContext(AuthContext)!.user!;
     const esAdmin = user.rol === UserRole.SUPERADMIN || user.rol === UserRole.ADMINISTRATIVO;
     const hoy = hoyAR();
@@ -91,36 +166,53 @@ export default function BloquearAgendaModal({ onClose, onCambio }: { onClose: ()
     useEffect(() => { cargar(); }, [cargar]);
 
     const elegibles = useMemo(() => esAdmin ? equipo : equipo.filter(p => p.email === user.email), [equipo, esAdmin, user.email]);
-    const profPorDefecto = esAdmin ? '' : user.email;
+    const profPorDefecto = esAdmin ? (profesionalInicial ?? '') : user.email;
     const despuesDeGuardar = async (msg: string) => { setAviso(msg); await cargar(); onCambio?.(); };
 
     // ─── Días / rango ────────────────────────────────────────────────────────
     const [profRango, setProfRango] = useState(profPorDefecto);
     const [desde, setDesde] = useState('');
     const [hasta, setHasta] = useState('');
+    const [seleccion, setSeleccion] = useState<Set<string>>(new Set()); // días elegidos en el calendario (o por rango)
     const [motivo, setMotivo] = useState('');
     const [afectadosRango, setAfectadosRango] = useState<TurnoAfectado[] | null>(null);
     const [bloqueadoRango, setBloqueadoRango] = useState(false);
 
-    const fechasRango = useMemo(() => desde ? fechasEnRango(desde, hasta || desde) : [], [desde, hasta]);
+    const fechasRango = useMemo(() => [...seleccion].sort(), [seleccion]);
     const esTodos = profRango === TODOS;
+    const configRango = useMemo(() => equipo.find(p => p.email === profRango)?.config_turnos ?? null, [equipo, profRango]);
+    const cambiarSeleccion = (s: Set<string>) => { setSeleccion(s); setBloqueadoRango(false); setAviso(null); };
+    // "Desde / Hasta" agrega ese rango a los días marcados en el calendario.
+    const agregarRango = () => {
+        if (!desde) return;
+        const n = new Set(seleccion);
+        fechasEnRango(desde, hasta || desde).filter(f => f >= hoy).forEach(f => n.add(f));
+        cambiarSeleccion(n); setDesde(''); setHasta('');
+    };
+    const estadoDia = useCallback((f: string) => {
+        const bloqueado = profRango && !esTodos ? motivoDiaBloqueado(f, configRango, bloqueosCentro) : motivoDiaBloqueado(f, null, bloqueosCentro);
+        const horarios = (configRango?.horarios ?? []) as { dia: number }[];
+        const noAtiende = !!profRango && !esTodos && horarios.length > 0 && !horarios.some(h => Number(h.dia) === new Date(`${f}T12:00:00Z`).getUTCDay());
+        return { bloqueado, noAtiende };
+    }, [profRango, esTodos, configRango, bloqueosCentro]);
 
     useEffect(() => {
-        setAfectadosRango(null); setBloqueadoRango(false);
+        setAfectadosRango(null);
         if (!profRango || fechasRango.length === 0 || fechasRango.length > MAX_DIAS_RANGO) return;
         let vivo = true;
+        const elegidos = new Set(fechasRango);
         api.getTurnosEnRango(fechasRango[0], fechasRango[fechasRango.length - 1], esTodos ? null : profRango)
-            .then(t => { if (vivo) setAfectadosRango(t); })
-            .catch(e => { if (vivo) setError(e?.message ?? 'No se pudieron buscar los turnos del rango.'); });
+            .then(t => { if (vivo) setAfectadosRango(t.filter(x => elegidos.has(fechaHoraArgentina(x.fechaTurno).fecha))); })
+            .catch(e => { if (vivo) setError(e?.message ?? 'No se pudieron buscar los turnos de esos días.'); });
         return () => { vivo = false; };
     }, [profRango, fechasRango, esTodos]);
 
     const confirmarRango = async () => {
         if (!profRango || fechasRango.length === 0) return;
-        if (fechasRango.length > MAX_DIAS_RANGO) { setError(`El rango no puede superar ${MAX_DIAS_RANGO} días.`); return; }
+        if (fechasRango.length > MAX_DIAS_RANGO) { setError(`No se pueden bloquear más de ${MAX_DIAS_RANGO} días juntos.`); return; }
         const quien = esTodos ? 'todos los profesionales (centro cerrado)' : nombreProf(equipo.find(p => p.email === profRango));
         const n = afectadosRango?.length ?? 0;
-        if (!window.confirm(`¿Bloquear ${fmtRango(fechasRango)} para ${quien}?${n ? `\n\nHay ${n} turno(s) dados que NO se cancelan: vas a tener que reprogramarlos a mano.` : ''}`)) return;
+        if (!window.confirm(`¿Bloquear ${fmtSeleccion(fechasRango)} para ${quien}?${n ? `\n\nHay ${n} turno(s) dados que NO se cancelan: vas a tener que reprogramarlos a mano.` : ''}`)) return;
         setGuardando(true); setError(null); setAviso(null);
         try {
             if (esTodos) {
@@ -128,7 +220,7 @@ export default function BloquearAgendaModal({ onClose, onCambio }: { onClose: ()
                 await despuesDeGuardar(`Centro cerrado: ${r.bloqueadas} día(s) bloqueado(s)${r.feriados ? ` · ${r.feriados} ya era(n) feriado y se dejó como estaba` : ''}.`);
             } else {
                 await api.setDiasBloqueadosProfesional(profRango, fechasRango, true);
-                await despuesDeGuardar(`Agenda bloqueada: ${fmtRango(fechasRango)}.`);
+                await despuesDeGuardar(`Agenda bloqueada: ${fmtSeleccion(fechasRango)}.`);
             }
             setBloqueadoRango(true);
         } catch (e: any) { setError(e?.message ?? 'No se pudo bloquear.'); }
@@ -255,42 +347,48 @@ export default function BloquearAgendaModal({ onClose, onCambio }: { onClose: ()
 
                     {tab === 'dias' && (
                         <div className="space-y-4">
-                            <p className="text-sm text-slate-500">Bloquea días completos. Para un solo día dejá "Hasta" vacío.</p>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <label className="text-sm text-slate-700 sm:col-span-2">Profesional
-                                    <select value={profRango} onChange={e => setProfRango(e.target.value)} className={`${inputCls} w-full mt-1`} disabled={!esAdmin}>
-                                        {esAdmin && <option value="">Elegí un profesional…</option>}
-                                        {esAdmin && <option value={TODOS}>Todos los profesionales (cierra el centro)</option>}
-                                        {elegibles.map(p => <option key={p.email} value={p.email}>{nombreProf(p)}</option>)}
-                                    </select>
-                                </label>
-                                <label className="text-sm text-slate-700">Desde
-                                    <input type="date" value={desde} min={hoy} onChange={e => setDesde(e.target.value)} className={`${inputCls} w-full mt-1`} />
-                                </label>
-                                <label className="text-sm text-slate-700">Hasta (inclusive)
-                                    <input type="date" value={hasta} min={desde || hoy} onChange={e => setHasta(e.target.value)} className={`${inputCls} w-full mt-1`} />
-                                </label>
-                                {esTodos && (
-                                    <label className="text-sm text-slate-700 sm:col-span-2">Motivo
-                                        <input type="text" value={motivo} onChange={e => setMotivo(e.target.value)} placeholder={MOTIVO_BLOQUEO_DEFAULT} className={`${inputCls} w-full mt-1`} />
-                                    </label>
-                                )}
+                            <p className="text-sm text-slate-500">Bloquea días completos. Marcá en el calendario todos los días que quieras (Shift + click para marcar un tramo) o cargá un rango con Desde/Hasta, y bloqueá todo junto.</p>
+                            <label className="block text-sm text-slate-700">Profesional
+                                <select value={profRango} onChange={e => { setProfRango(e.target.value); setBloqueadoRango(false); }} className={`${inputCls} w-full mt-1`} disabled={!esAdmin}>
+                                    {esAdmin && <option value="">Elegí un profesional…</option>}
+                                    {esAdmin && <option value={TODOS}>Todos los profesionales (cierra el centro)</option>}
+                                    {elegibles.map(p => <option key={p.email} value={p.email}>{nombreProf(p)}</option>)}
+                                </select>
+                            </label>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                                <CalendarioSeleccion seleccion={seleccion} onCambio={cambiarSeleccion} hoy={hoy} estadoDia={estadoDia} />
+                                <div className="space-y-3">
+                                    <div className="flex items-end gap-2">
+                                        <label className="text-sm text-slate-700 flex-1">Desde
+                                            <input type="date" value={desde} min={hoy} onChange={e => setDesde(e.target.value)} className={`${inputCls} w-full mt-1`} />
+                                        </label>
+                                        <label className="text-sm text-slate-700 flex-1">Hasta
+                                            <input type="date" value={hasta} min={desde || hoy} onChange={e => setHasta(e.target.value)} className={`${inputCls} w-full mt-1`} />
+                                        </label>
+                                        <button onClick={agregarRango} disabled={!desde} className="text-sm font-medium text-slate-700 border border-slate-300 hover:bg-slate-50 disabled:opacity-40 rounded-lg px-3 py-1.5">Agregar</button>
+                                    </div>
+                                    {esTodos && (
+                                        <label className="block text-sm text-slate-700">Motivo
+                                            <input type="text" value={motivo} onChange={e => setMotivo(e.target.value)} placeholder={MOTIVO_BLOQUEO_DEFAULT} className={`${inputCls} w-full mt-1`} />
+                                        </label>
+                                    )}
+                                    {fechasRango.length > 0 ? (
+                                        <div className="text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                                            <p>Días marcados: <span className="font-semibold">{fmtSeleccion(fechasRango)}</span>{esTodos && ' · para todos los profesionales'}</p>
+                                            {fechasRango.length > MAX_DIAS_RANGO && <p className="text-red-600">El máximo es {MAX_DIAS_RANGO} días.</p>}
+                                            <button onClick={() => cambiarSeleccion(new Set())} className="text-xs text-sky-700 hover:underline mt-1">Limpiar selección</button>
+                                        </div>
+                                    ) : <p className="text-sm text-slate-400">Todavía no marcaste ningún día.</p>}
+                                </div>
                             </div>
-                            {fechasRango.length > 0 && profRango && (
-                                <p className="text-sm text-slate-700">
-                                    Se van a bloquear <span className="font-semibold">{fmtRango(fechasRango)}</span>
-                                    {esTodos ? ' para todos los profesionales.' : '.'}
-                                    {fechasRango.length > MAX_DIAS_RANGO && <span className="text-red-600"> El máximo es {MAX_DIAS_RANGO} días.</span>}
-                                </p>
-                            )}
                             {afectadosRango && (
                                 <ListaTurnosAfectados turnos={afectadosRango} equipo={equipo}
-                                    titulo={bloqueadoRango ? 'Turnos a reprogramar a mano' : 'Turnos ya dados en el rango (no se cancelan)'} />
+                                    titulo={bloqueadoRango ? 'Turnos a reprogramar a mano' : 'Turnos ya dados en esos días (no se cancelan)'} />
                             )}
                             <div className="flex justify-end">
                                 <button onClick={confirmarRango} disabled={guardando || !profRango || fechasRango.length === 0 || fechasRango.length > MAX_DIAS_RANGO || bloqueadoRango}
                                     className="text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 px-4 py-2 rounded-lg">
-                                    {guardando ? 'Guardando…' : bloqueadoRango ? 'Bloqueado ✓' : 'Bloquear'}
+                                    {guardando ? 'Guardando…' : bloqueadoRango ? 'Bloqueado ✓' : fechasRango.length > 1 ? `Bloquear ${fechasRango.length} días` : 'Bloquear'}
                                 </button>
                             </div>
                         </div>

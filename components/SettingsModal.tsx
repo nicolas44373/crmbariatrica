@@ -6,6 +6,10 @@ import { AuthContext } from '../App';
 import { DIAS_SEMANA_MAP } from '../constants';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
+import { CalendarioSeleccion } from './BloquearAgendaModal';
+import { diaSemana } from '../services/agendaBloqueos';
+
+const hoyArgentina = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
 
 interface SettingsModalProps {
     onClose: () => void;
@@ -261,6 +265,9 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
     const [showNuevoUsuario, setShowNuevoUsuario] = useState(false);
     const [expandedUser, setExpandedUser] = useState<string | null>(null);
     const [newBlockedDates, setNewBlockedDates] = useState<Record<string, string>>({});
+    // Selección de varios días en el calendario (un profesional a la vez)
+    const [calendarioProf, setCalendarioProf] = useState<string | null>(null);
+    const [seleccionDias, setSeleccionDias] = useState<Set<string>>(new Set());
     const [newSpecialSchedule, setNewSpecialSchedule] = useState<Record<string, Omit<HorarioEspecial, 'id'>>>({});
 
     const fetchData = async () => {
@@ -337,6 +344,45 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
         if (current.includes(date)) return;
         updateProfConfig(email, 'diasBloqueados', [...current, date].sort());
         setNewBlockedDates(p => ({ ...p, [email]: '' }));
+    };
+
+    const abrirCalendario = (email: string) => {
+        setSeleccionDias(new Set());
+        setCalendarioProf(p => p === email ? null : email);
+    };
+
+    const addBlockedDays = (email: string) => {
+        const pc = getProfConfig(email);
+        if (!pc || seleccionDias.size === 0) return;
+        const actuales = new Set(pc.diasBloqueados || []);
+        seleccionDias.forEach(f => actuales.add(f));
+        updateProfConfig(email, 'diasBloqueados', [...actuales].sort());
+        setSeleccionDias(new Set());
+        setCalendarioProf(null);
+    };
+
+    const renderCalendarioMulti = (email: string) => {
+        if (calendarioProf !== email) return null;
+        const pc = getProfConfig(email);
+        const bloqueados = new Set(pc?.diasBloqueados || []);
+        const diasAtiende = new Set((pc?.horarios || []).map(h => Number(h.dia)));
+        return (
+            <div className="mt-3 p-3 bg-white border border-slate-200 rounded-lg space-y-2 max-w-sm">
+                <p className="text-xs text-slate-500">Marcá los días (Shift + click marca un tramo) y bloqueá todos juntos. Se guardan con "Guardar".</p>
+                <CalendarioSeleccion
+                    seleccion={seleccionDias}
+                    onCambio={setSeleccionDias}
+                    hoy={hoyArgentina()}
+                    estadoDia={f => ({ bloqueado: bloqueados.has(f) ? 'Ya bloqueado' : null, noAtiende: diasAtiende.size > 0 && !diasAtiende.has(diaSemana(f)) })}
+                />
+                <div className="flex gap-2">
+                    <button onClick={() => addBlockedDays(email)} disabled={seleccionDias.size === 0} className="px-3 py-1.5 text-sm font-medium text-white bg-red-600 hover:bg-red-700 disabled:opacity-40 rounded-lg">
+                        Bloquear {seleccionDias.size} {seleccionDias.size === 1 ? 'día' : 'días'}
+                    </button>
+                    <button onClick={() => setSeleccionDias(new Set())} className="px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50 rounded-lg">Limpiar</button>
+                </div>
+            </div>
+        );
     };
 
     const removeBlockedDay = (email: string, date: string) => {
@@ -545,7 +591,11 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                                             <button onClick={() => addBlockedDay(prof.email)} className="px-3 py-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg">
                                                 Bloquear
                                             </button>
+                                            <button onClick={() => abrirCalendario(prof.email)} className="px-3 py-1.5 text-sm font-medium text-indigo-600 hover:bg-indigo-50 rounded-lg">
+                                                {calendarioProf === prof.email ? 'Cerrar calendario' : 'Varios días…'}
+                                            </button>
                                         </div>
+                                        {renderCalendarioMulti(prof.email)}
                                     </div>
 
                                     {/* Horarios especiales */}
@@ -685,7 +735,11 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
                                             <div className="flex gap-2">
                                                 <input type="date" value={newBlockedDates[prof.email] || ''} onChange={e => setNewBlockedDates(p => ({ ...p, [prof.email]: e.target.value }))} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm outline-none" />
                                                 <button onClick={() => addBlockedDay(prof.email)} className="px-3 py-1.5 text-sm bg-white border border-slate-300 hover:bg-slate-50 rounded-lg text-slate-700">Bloquear día</button>
+                                                <button onClick={() => abrirCalendario(prof.email)} className="px-3 py-1.5 text-sm font-medium text-indigo-600 hover:bg-indigo-50 rounded-lg">
+                                                    {calendarioProf === prof.email ? 'Cerrar calendario' : 'Varios días…'}
+                                                </button>
                                             </div>
+                                            {renderCalendarioMulti(prof.email)}
                                         </div>
 
                                         {/* Horarios especiales */}
