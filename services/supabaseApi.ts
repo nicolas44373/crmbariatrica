@@ -842,17 +842,8 @@ async function createPaciente(
 ): Promise<PacienteFiliatorio> {
   if (!canAny(userRole)) throw new Error('Permiso denegado para crear pacientes.');
 
-  const { data: profs } = await supabase.from('profesionales').select('*').eq('activo', true);
-  const defaultCirujano = (profs ?? []).find((p: any) => {
-    const esp = (p.especialidad ?? '').toLowerCase();
-    return esp.includes('cirug') || esp.includes('ciruj') || esp.includes('bariat');
-  });
-  const defaultNutricionista = (profs ?? []).find((p: any) => (p.especialidad ?? '').toLowerCase().includes('nutri'));
-  const defaultPsicologo = (profs ?? []).find((p: any) => {
-    const esp = (p.especialidad ?? '').toLowerCase();
-    return esp.includes('psic') || esp.includes('psiq');
-  });
-
+  // El equipo (cirujano, nutricionista, psicóloga) lo asigna la secretaría a mano. Si no se eligió, queda vacío:
+  // antes se completaba con el primer profesional activo de cada especialidad y eso generaba asignaciones al azar.
   const { data, error } = await supabase.from('pacientes').insert({
     apellido: pacienteData.apellido,
     nombres: pacienteData.nombres,
@@ -864,9 +855,9 @@ async function createPaciente(
     email: pacienteData.email || null,
     direccion: pacienteData.direccion || null,
     etiqueta_activa: 'NUEVO_INGRESO',
-    cirujano_asignado_email: pacienteData.cirujanoAsignado !== undefined ? (pacienteData.cirujanoAsignado || null) : (defaultCirujano?.email ?? null),
-    nutricionista_asignado_email: pacienteData.nutricionistaAsignado !== undefined ? (pacienteData.nutricionistaAsignado || null) : (defaultNutricionista?.email ?? null),
-    psicologo_asignado_email: pacienteData.psicologoAsignado !== undefined ? (pacienteData.psicologoAsignado || null) : (defaultPsicologo?.email ?? null),
+    cirujano_asignado_email: pacienteData.cirujanoAsignado || null,
+    nutricionista_asignado_email: pacienteData.nutricionistaAsignado || null,
+    psicologo_asignado_email: pacienteData.psicologoAsignado || null,
     nro_hc: pacienteData.nroHc ?? null,
     sexo: pacienteData.sexo || null,
     ocupacion: pacienteData.ocupacion || null,
