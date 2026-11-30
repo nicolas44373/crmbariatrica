@@ -252,6 +252,13 @@ export interface ConfiguracionProfesional {
     horarios: BloqueHorario[];
     diasBloqueados?: string[]; // YYYY-MM-DD
     horariosEspeciales?: HorarioEspecial[];
+    turnosBloqueados?: TurnoBloqueado[]; // horarios puntuales sin atención (los lee también el bot)
+}
+
+export interface TurnoBloqueado {
+    fecha: string; // YYYY-MM-DD
+    hora: string;  // HH:MM (inicio del turno)
+    motivo?: string;
 }
 
 export interface PlantillaLaboratorioParametro {

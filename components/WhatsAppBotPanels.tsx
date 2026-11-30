@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../services/supabaseApi';
 import { BloqueoCentro, PreReserva, Profesional, ProspectoBot, TurnoSinConfirmar } from '../types';
+import BloquearAgendaModal from './BloquearAgendaModal';
 
 // ─── Helpers compartidos con el inbox ───────────────────────────────────────
 
@@ -353,6 +354,7 @@ export function PanelConfigBot({ equipo, onEquipoCambiado }: { equipo: Profesion
     const [nuevoMotivo, setNuevoMotivo] = useState('');
     const [error, setError] = useState<string | null>(null);
     const [guardando, setGuardando] = useState<string | null>(null);
+    const [showBloquearAgenda, setShowBloquearAgenda] = useState(false);
 
     const cargarBloqueos = () => api.getBloqueosCentro().then(setBloqueos).catch(e => setError(e?.message ?? 'No se pudieron cargar los cierres.'));
     useEffect(() => { cargarBloqueos(); }, []);
@@ -376,7 +378,8 @@ export function PanelConfigBot({ equipo, onEquipoCambiado }: { equipo: Profesion
     const agregar = async () => {
         if (!nuevaFecha) return;
         setError(null);
-        try { await api.agregarBloqueoCentro(nuevaFecha, nuevoMotivo.trim()); setNuevaFecha(''); setNuevoMotivo(''); cargarBloqueos(); }
+        // No pisa un feriado automático ya cargado ese día (ver bloquearCentroFechas).
+        try { await api.bloquearCentroFechas([nuevaFecha], nuevoMotivo.trim()); setNuevaFecha(''); setNuevoMotivo(''); cargarBloqueos(); }
         catch (e: any) { setError(e?.message ?? 'No se pudo agregar.'); }
     };
     const quitar = async (b: BloqueoCentro) => {
@@ -477,7 +480,10 @@ export function PanelConfigBot({ equipo, onEquipoCambiado }: { equipo: Profesion
                 </section>
 
                 <section className="bg-white rounded-xl border border-slate-200 p-4">
-                    <h3 className="font-semibold text-slate-800">Días sin atención del centro</h3>
+                    <div className="flex items-center justify-between gap-3">
+                        <h3 className="font-semibold text-slate-800">Días sin atención del centro</h3>
+                        <button onClick={() => setShowBloquearAgenda(true)} className="text-xs font-medium text-red-700 border border-red-200 hover:bg-red-50 px-2.5 py-1 rounded-lg flex-shrink-0">Bloquear agenda (rango / horarios)…</button>
+                    </div>
                     <p className="text-sm text-slate-500 mb-3">
                         El bot no ofrece turnos en estas fechas. Los feriados nacionales se cargan solos cada mañana; acá podés sumar cierres propios.
                     </p>
@@ -511,7 +517,10 @@ export function PanelConfigBot({ equipo, onEquipoCambiado }: { equipo: Profesion
                 </section>
 
                 <section className="bg-white rounded-xl border border-slate-200 p-4">
-                    <h3 className="font-semibold text-slate-800">Días que no atiende un profesional</h3>
+                    <div className="flex items-center justify-between gap-3">
+                        <h3 className="font-semibold text-slate-800">Días que no atiende un profesional</h3>
+                        <button onClick={() => setShowBloquearAgenda(true)} className="text-xs font-medium text-red-700 border border-red-200 hover:bg-red-50 px-2.5 py-1 rounded-lg flex-shrink-0">Bloquear rango / horarios…</button>
+                    </div>
                     <p className="text-sm text-slate-500 mb-3">
                         Para un día puntual (congreso, licencia, cirugías). El bot no ofrece turnos de ese profesional ese día. Los turnos ya dados no se cancelan: revisalos en la agenda.
                     </p>
@@ -537,6 +546,8 @@ export function PanelConfigBot({ equipo, onEquipoCambiado }: { equipo: Profesion
                         ))}
                     </ul>
                 </section>
+
+                {showBloquearAgenda && <BloquearAgendaModal onClose={() => { setShowBloquearAgenda(false); cargarBloqueos(); }} onCambio={onEquipoCambiado} />}
 
                 <section className="bg-white rounded-xl border border-slate-200 p-4">
                     <h3 className="font-semibold text-slate-800">Mensajes automáticos (plantillas de Meta)</h3>

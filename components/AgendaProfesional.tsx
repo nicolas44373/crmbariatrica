@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useContext, useMemo } from 'react';
-import { PacienteFiliatorio, TurnoConPaciente, ConfiguracionGeneral, EstadoTurnoDia, Profesional } from '../types';
+import { PacienteFiliatorio, TurnoConPaciente, ConfiguracionGeneral, EstadoTurnoDia, Profesional, BloqueoCentro } from '../types';
+import { isDiaBloqueado, motivoDiaBloqueado, filtrarSlotsBloqueados, generarSlotsDelDia } from '../services/agendaBloqueos';
 import { api } from '../services/mockApi';
 import { AuthContext } from '../App';
 import { PROFESIONALES, ESTADO_TURNO_MAP } from '../constants';
@@ -52,6 +53,7 @@ export default function AgendaProfesional({ onDateSelect, selectedDate }: Agenda
     const [error, setError] = useState<string | null>(null);
     const [currentDate, setCurrentDate] = useState(new Date());
     const [viewMode, setViewMode] = useState<'week' | 'month'>('week');
+    const [bloqueosCentro, setBloqueosCentro] = useState<BloqueoCentro[]>([]);
 
     const user = authContext!.user!;
 
@@ -127,6 +129,13 @@ export default function AgendaProfesional({ onDateSelect, selectedDate }: Agenda
         }
     }, [currentDate, viewMode]);
 
+    // Feriados y cierres del centro del período visible (bloquean a todos los profesionales).
+    useEffect(() => {
+        if (!days.length) return;
+        api.getBloqueosCentroRango(format(days[0], 'yyyy-MM-dd'), format(days[days.length - 1], 'yyyy-MM-dd'))
+            .then(setBloqueosCentro).catch(() => setBloqueosCentro([]));
+    }, [days]);
+
     const professionalConfig = useMemo(() => {
         if (!config || !user) return null;
         return config.configuracionesProfesionales.find(c => c.profesionalEmail === user.email);
@@ -147,6 +156,17 @@ export default function AgendaProfesional({ onDateSelect, selectedDate }: Agenda
                 return;
             }
 
+            // Feriado / cierre del centro / día bloqueado del profesional, o todos sus horarios bloqueados
+            if (isDiaBloqueado(dayKey, professionalConfig, bloqueosCentro)) {
+                newAvailability[dayKey] = 'bloqueado';
+                return;
+            }
+            const slotsDia = generarSlotsDelDia(dayKey, professionalConfig);
+            if (slotsDia.length > 0 && filtrarSlotsBloqueados(dayKey, slotsDia, professionalConfig, bloqueosCentro).length === 0) {
+                newAvailability[dayKey] = 'bloqueado';
+                return;
+            }
+
             const specialBlocks = professionalConfig.horariosEspeciales?.filter(h => h.fecha === dayKey) || [];
             if (specialBlocks.length > 0) {
                  const turnosDelDia = turnos.filter(t => isSameDay(new Date(t.fechaTurno), day));
@@ -161,10 +181,6 @@ export default function AgendaProfesional({ onDateSelect, selectedDate }: Agenda
                  return;
             }
 
-            if (professionalConfig.diasBloqueados?.includes(dayKey)) {
-                newAvailability[dayKey] = 'bloqueado';
-                return;
-            }
             const workingBlocks = professionalConfig.horarios.filter(h => h.dia === dayOfWeek);
             if (workingBlocks.length === 0) {
                 newAvailability[dayKey] = 'no-laboral';
@@ -185,7 +201,7 @@ export default function AgendaProfesional({ onDateSelect, selectedDate }: Agenda
         
         setCalendarAvailability(newAvailability);
 
-    }, [days, professionalConfig, turnos]);
+    }, [days, professionalConfig, turnos, bloqueosCentro]);
 
     if (isLoading) {
         return <div className="text-center text-slate-500 py-10">Cargando agenda...</div>;
@@ -242,7 +258,7 @@ export default function AgendaProfesional({ onDateSelect, selectedDate }: Agenda
                             switch (status) {
                                 case 'disponible': cellClasses += ' bg-green-50 hover:bg-green-100 text-green-800 cursor-pointer'; dotClasses += ' bg-green-600'; break;
                                 case 'completo': cellClasses += ' bg-red-50 hover:bg-red-100 text-red-800 cursor-pointer'; dotClasses += ' bg-red-600'; break;
-                                case 'bloqueado': cellClasses += ' bg-slate-200 text-slate-500 line-through cursor-not-allowed'; break;
+                                case 'bloqueado': cellClasses += ` bg-slate-200 text-slate-500 line-through ${hasAppointments ? 'cursor-pointer' : 'cursor-not-allowed'}`; dotClasses += ' bg-amber-500'; break;
                                 case 'pasado': cellClasses += ' bg-slate-50 text-slate-500 cursor-pointer hover:bg-slate-100'; dotClasses += ' bg-indigo-400'; break;
                                 default: cellClasses += ' bg-white hover:bg-slate-100 cursor-pointer'; dotClasses += ' bg-indigo-500'; break;
                             }
@@ -260,7 +276,8 @@ export default function AgendaProfesional({ onDateSelect, selectedDate }: Agenda
                             <div 
                                 key={dayKey}
                                 className={cellClasses}
-                                onClick={() => (status !== 'bloqueado' && !(viewMode === 'month' && !isCurrentMonth)) && onDateSelect(day)}
+                                title={status === 'bloqueado' ? `Sin atención: ${motivoDiaBloqueado(dayKey, professionalConfig, bloqueosCentro) ?? 'horarios bloqueados'}` : undefined}
+                                onClick={() => ((status !== 'bloqueado' || hasAppointments) && !(viewMode === 'month' && !isCurrentMonth)) && onDateSelect(day)}
                             >
                                 {viewMode === 'week' ? (
                                     <>

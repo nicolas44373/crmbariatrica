@@ -10,6 +10,7 @@ import { isAfter, subDays, isBefore, format, startOfMonth, endOfMonth, eachDayOf
 import { es } from 'date-fns/locale';
 import NewPatientModal from './NewPatientModal';
 import AgendaProfesional from './AgendaProfesional';
+import BloquearAgendaModal from './BloquearAgendaModal';
 import PatientList from './PatientList';
 import WorkflowPanel from './WorkflowPanel';
 import SettingsModal from './SettingsModal';
@@ -3729,6 +3730,7 @@ const TorreDeControl = ({ onSelectPatient }: { onSelectPatient: (patient: Pacien
     const [showGestionProfs, setShowGestionProfs] = useState(false);
     const [showLiquidacion, setShowLiquidacion] = useState(false);
     const [turnoAReagendar, setTurnoAReagendar] = useState<any | null>(null);
+    const [showBloquearAgenda, setShowBloquearAgenda] = useState(false);
     const user = authContext!.user!;
 
     useEffect(() => {
@@ -3792,6 +3794,9 @@ const TorreDeControl = ({ onSelectPatient }: { onSelectPatient: (patient: Pacien
                     </button>
                     <button onClick={() => setShowLiquidacion(true)} className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-slate-700 bg-white border rounded-md hover:bg-slate-50">
                         <CalculatorIcon />Liquidación
+                    </button>
+                    <button onClick={() => setShowBloquearAgenda(true)} className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-red-700 bg-white border border-red-200 rounded-md hover:bg-red-50">
+                        Bloquear agenda
                     </button>
                     <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-md px-1">
                         <button onClick={() => changeDay(-1)} className="p-1.5 rounded hover:bg-slate-100 transition-colors" title="Día anterior"><ChevronLeftIcon /></button>
@@ -3941,6 +3946,7 @@ const TorreDeControl = ({ onSelectPatient }: { onSelectPatient: (patient: Pacien
 
             {showGestionProfs && <GestionProfesionalesModal onClose={() => { setShowGestionProfs(false); fetchData(); }} />}
             {showLiquidacion && <LiquidacionDiariaModal onClose={() => setShowLiquidacion(false)} />}
+            {showBloquearAgenda && <BloquearAgendaModal onClose={() => { setShowBloquearAgenda(false); fetchData(); }} />}
             {turnoAReagendar && (
                 <AgendarTurnoModal
                     onClose={() => setTurnoAReagendar(null)}
@@ -4026,6 +4032,8 @@ function MedicoDashboard({ onSelectPatient, onNavigateToCrm }: DashboardProps) {
     const [selectedDate, setSelectedDate] = useState(startOfDay(new Date()));
     const [allPatients, setAllPatients] = useState<PacienteFiliatorio[]>([]);
     const [isLoading, setIsLoading] = useState(true);
+    const [showBloquearAgenda, setShowBloquearAgenda] = useState(false);
+    const [agendaKey, setAgendaKey] = useState(0);
 
     useEffect(() => { api.getPacientes(UserRole.MEDICO).then(setAllPatients).finally(() => setIsLoading(false)); }, []);
 
@@ -4033,11 +4041,17 @@ function MedicoDashboard({ onSelectPatient, onNavigateToCrm }: DashboardProps) {
 
     return (
         <div className="space-y-6">
-            <h2 className="text-2xl font-bold text-slate-800">Panel del Profesional</h2>
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+                <h2 className="text-2xl font-bold text-slate-800">Panel del Profesional</h2>
+                <button onClick={() => setShowBloquearAgenda(true)} className="px-3 py-1.5 text-sm font-medium text-red-700 bg-white border border-red-200 rounded-md hover:bg-red-50">
+                    Bloquear agenda
+                </button>
+            </div>
+            {showBloquearAgenda && <BloquearAgendaModal onClose={() => { setShowBloquearAgenda(false); setAgendaKey(k => k + 1); }} />}
             <PatientSearchBar allPatients={allPatients} onSelectPatient={onSelectPatient} />
             <TareasPendientesWidget onSelectPatient={onSelectPatient} allPatients={allPatients} onNavigateToCrm={onNavigateToCrm} />
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-6" style={{ minHeight: 'calc(100vh - 18rem)' }}>
-                <div className="xl:col-span-1"><AgendaProfesional onDateSelect={setSelectedDate} selectedDate={selectedDate} /></div>
+                <div className="xl:col-span-1"><AgendaProfesional key={agendaKey} onDateSelect={setSelectedDate} selectedDate={selectedDate} /></div>
                 <div className="xl:col-span-2"><VistaDiariaProfesional onSelectPatient={onSelectPatient} date={selectedDate} /></div>
             </div>
         </div>

@@ -48,6 +48,10 @@ import {
   VinculoWhatsApp,
 } from '../types';
 import { ETIQUETAS_FLUJO, TIPOS_ESTUDIO, normalizeString } from '../constants';
+import {
+  MOTIVO_BLOQUEO_DEFAULT, type TurnoBloqueado, agregarDiasBloqueados, fechaHoraArgentina, fechasEnRango, filtrarSlotsBloqueados, generarSlotsDelDia,
+  isDiaBloqueado, quitarDiasBloqueados, reemplazarTurnosBloqueadosDelDia, validarTurnoNoBloqueado,
+} from './agendaBloqueos';
 
 // The DB enum prioridad_crm and the TS Priority enum both use Title Case ('Alta','Media','Normal').
 // No conversion needed — pass values through directly.
@@ -690,6 +694,7 @@ async function getConfiguracionGeneral(_userRole: UserRole): Promise<Configuraci
     horarios: p.config_turnos?.horarios ?? [],
     diasBloqueados: p.config_turnos?.diasBloqueados ?? [],
     horariosEspeciales: p.config_turnos?.horariosEspeciales ?? [],
+    turnosBloqueados: p.config_turnos?.turnosBloqueados ?? [],
   }));
 
   return {
@@ -712,6 +717,7 @@ async function updateConfiguracionGeneral(
           horarios: cp.horarios,
           diasBloqueados: cp.diasBloqueados ?? [],
           horariosEspeciales: cp.horariosEspeciales ?? [],
+          turnosBloqueados: cp.turnosBloqueados ?? [],
         },
       }).eq('email', cp.profesionalEmail)
     )
@@ -1057,12 +1063,26 @@ async function getTurnosDiariosTodosProfesionales(fecha: Date): Promise<TurnoDia
   return (data ?? []).filter((r: any) => r.pacientes).map(mapTurnoDiario);
 }
 
+// Rechaza (con mensaje en castellano) un turno en un día cerrado del centro, un día bloqueado del profesional
+// o un horario bloqueado (config_turnos.turnosBloqueados). Aplica también a sobreturnos.
+async function validarTurnoContraBloqueos(profesionalEmail: string, fechaTurnoIso: string): Promise<void> {
+  const { fecha } = fechaHoraArgentina(fechaTurnoIso);
+  const [{ data: prof, error: errProf }, bloqueos] = await Promise.all([
+    supabase.from('profesionales').select('config_turnos').eq('email', profesionalEmail).maybeSingle(),
+    getBloqueosCentroRango(fecha, fecha),
+  ]);
+  if (errProf) handleSupabaseError(errProf);
+  validarTurnoNoBloqueado(fechaTurnoIso, prof?.config_turnos ?? null, bloqueos);
+}
+
 async function createTurno(
   turnoData: Omit<Turno, 'idTurno' | 'estado'>,
   userRole: UserRole
 ): Promise<Turno> {
   if (!canAny(userRole))
     throw new Error('Permiso denegado para crear turnos.');
+
+  await validarTurnoContraBloqueos(turnoData.profesionalEmail, turnoData.fechaTurno);
 
   if (!turnoData.esSobreturno) {
     const { data: existing } = await supabase
@@ -1098,7 +1118,16 @@ async function updateDetallesTurno(
   user?: any
 ): Promise<Turno> {
   const { data: current } = await supabase
-    .from('turnos').select('estado, hora_llegada, hora_atencion').eq('id_turno', turnoId).single();
+    .from('turnos').select('estado, hora_llegada, hora_atencion, fecha_turno, profesional_email').eq('id_turno', turnoId).single();
+
+  // Reprogramar (cambio de fecha/hora o de profesional) a un día u horario bloqueado no está permitido.
+  if (current && (updates.fechaTurno !== undefined || updates.profesionalEmail !== undefined)) {
+    const nuevaFecha = updates.fechaTurno ?? current.fecha_turno;
+    const nuevoProf  = updates.profesionalEmail ?? current.profesional_email;
+    const cambio = new Date(nuevaFecha).getTime() !== new Date(current.fecha_turno).getTime()
+      || nuevoProf !== current.profesional_email;
+    if (cambio && nuevaFecha && nuevoProf) await validarTurnoContraBloqueos(nuevoProf, nuevaFecha);
+  }
 
   const dbUpdates: any = {};
   if (updates.estado          !== undefined) dbUpdates.estado           = updates.estado;
@@ -1127,8 +1156,6 @@ async function updateDetallesTurno(
 }
 
 async function simulateDailyTrigger(): Promise<{ message: string; changes: number }> {
-  const today = new Date().toISOString().split('T')[0];
-
   // Mark missed appointments as AUSENTE
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
@@ -1139,20 +1166,9 @@ async function simulateDailyTrigger(): Promise<{ message: string; changes: numbe
     .in('estado', [EstadoTurnoDia.AGENDADO, EstadoTurnoDia.CONFIRMADO])
     .lt('fecha_turno', yesterdayEnd);
 
-  const { data: pacientes } = await supabase
-    .from('pacientes').select('id_paciente')
-    .eq('etiqueta_activa', 'PERIOPERATORIO').lt('fecha_cirugia', today);
-
-  if (!pacientes || pacientes.length === 0)
-    return { message: 'Proceso diario completado. 0 pacientes actualizados.', changes: 0 };
-
-  const ids = pacientes.map((p: any) => p.id_paciente);
-  await supabase.from('pacientes').update({ etiqueta_activa: 'POSBARIATRICO' }).in('id_paciente', ids);
-
-  return {
-    message: `Proceso diario completado. ${ids.length} pacientes fueron actualizados a POSBARIATRICO.`,
-    changes: ids.length,
-  };
+  // El pase de PERIOPERATORIO a POSBARIATRICO ya no se hace por fecha: solo al guardar la fecha realizada
+  // de la cirugía (updateCirugia).
+  return { message: 'Proceso diario completado.', changes: 0 };
 }
 
 // ─── EVOLUCIONES ──────────────────────────────────────────────────────────────
@@ -2033,36 +2049,22 @@ async function getDiasDisponiblesEnMes(
   year: number,
   month: number
 ): Promise<Set<string>> {
-  const prof = await getProfesional(profesionalEmail);
+  const desde = format(new Date(year, month, 1), 'yyyy-MM-dd');
+  const hasta = format(new Date(year, month + 1, 0), 'yyyy-MM-dd');
+  const [prof, bloqueosCentro] = await Promise.all([
+    getProfesional(profesionalEmail),
+    getBloqueosCentroRango(desde, hasta),
+  ]);
   const config = prof.config_turnos;
   const diasConSlots = new Set<string>();
   if (!config) return diasConSlots;
 
-  const startDate = new Date(year, month, 1);
-  const endDate = new Date(year, month + 1, 0);
-
-  const activeDaysOfWeek = new Set<number>();
-  (config.horarios || []).forEach((h: any) => {
-    activeDaysOfWeek.add(h.dia);
-  });
-
-  if (activeDaysOfWeek.size === 0) return diasConSlots;
-
-  const blockedDays = new Set<string>();
-  (config.diasBloqueados || []).forEach((d: string) => {
-    blockedDays.add(d.split('T')[0]);
-  });
-
-  const currentDate = new Date(startDate);
-  while (currentDate <= endDate) {
-    const dayOfWeek = currentDate.getDay();
-    if (activeDaysOfWeek.has(dayOfWeek)) {
-      const dateStr = format(currentDate, 'yyyy-MM-dd');
-      if (!blockedDays.has(dateStr)) {
-        diasConSlots.add(dateStr);
-      }
-    }
-    currentDate.setDate(currentDate.getDate() + 1);
+  // Días con agenda (semanal u horario especial) que no estén cerrados (feriado / cierre del centro / día bloqueado)
+  // y a los que les quede al menos un horario sin bloquear.
+  for (const dateStr of fechasEnRango(desde, hasta)) {
+    if (isDiaBloqueado(dateStr, config, bloqueosCentro)) continue;
+    if (filtrarSlotsBloqueados(dateStr, generarSlotsDelDia(dateStr, config), config, bloqueosCentro).length > 0)
+      diasConSlots.add(dateStr);
   }
 
   return diasConSlots;
@@ -2072,21 +2074,17 @@ async function getSlotsDisponibles(
   profesionalEmail: string,
   date: Date
 ): Promise<SlotDisponible[]> {
-  const prof = await getProfesional(profesionalEmail);
+  const dateStr = format(date, 'yyyy-MM-dd');
+  const [prof, bloqueosCentro] = await Promise.all([
+    getProfesional(profesionalEmail),
+    getBloqueosCentroRango(dateStr, dateStr),
+  ]);
   const config = prof.config_turnos;
   if (!config) return [];
 
-  const dateStr = format(date, 'yyyy-MM-dd');
-
-  const isBlocked = (config.diasBloqueados || []).some(
-    (d: string) => d === dateStr || d.startsWith(dateStr)
-  );
-  if (isBlocked) return [];
-
-  const dayOfWeek = date.getDay();
-
-  const blocks = (config.horarios || []).filter((h: any) => h.dia === dayOfWeek);
-  if (blocks.length === 0) return [];
+  // Feriados, cierres del centro, días y horarios bloqueados del profesional no se ofrecen.
+  const slotsDelDia = filtrarSlotsBloqueados(dateStr, generarSlotsDelDia(dateStr, config), config, bloqueosCentro);
+  if (slotsDelDia.length === 0) return [];
 
   const inicio = new Date(date);
   inicio.setHours(0, 0, 0, 0);
@@ -2111,44 +2109,7 @@ async function getSlotsDisponibles(
     bookedTimes.add(`${hh}:${mm}`);
   });
 
-  const slots: SlotDisponible[] = [];
-  const duration = config.duracionTurnoMinutos || 30;
-
-  for (const block of blocks) {
-    const [startHour, startMin] = block.horaInicio.split(':').map(Number);
-    const [endHour, endMin] = block.horaFin.split(':').map(Number);
-
-    let current = new Date(date);
-    current.setHours(startHour, startMin, 0, 0);
-
-    const endLimit = new Date(date);
-    endLimit.setHours(endHour, endMin, 0, 0);
-
-    while (current.getTime() + duration * 60000 <= endLimit.getTime()) {
-      const slotStartHour = String(current.getHours()).padStart(2, '0');
-      const slotStartMin = String(current.getMinutes()).padStart(2, '0');
-      const slotStartTimeStr = `${slotStartHour}:${slotStartMin}`;
-
-      const next = new Date(current.getTime() + duration * 60000);
-      const slotEndHour = String(next.getHours()).padStart(2, '0');
-      const slotEndMin = String(next.getMinutes()).padStart(2, '0');
-      const slotEndTimeStr = `${slotEndHour}:${slotEndMin}`;
-
-      const isBooked = bookedTimes.has(slotStartTimeStr);
-
-      slots.push({
-        horaInicio: slotStartTimeStr,
-        horaFin: slotEndTimeStr,
-        disponible: !isBooked,
-      });
-
-      current = next;
-    }
-  }
-
-  slots.sort((a, b) => a.horaInicio.localeCompare(b.horaInicio));
-
-  return slots;
+  return slotsDelDia.map(s => ({ ...s, disponible: !bookedTimes.has(s.horaInicio) }));
 }
 
 // ─── BACKUP ───────────────────────────────────────────────────────────────────
@@ -2844,6 +2805,18 @@ async function getBloqueosCentro(): Promise<BloqueoCentro[]> {
   return (data ?? []).map((b: any) => ({ fecha: String(b.fecha).slice(0, 10), motivo: b.motivo ?? null, origen: b.origen ?? null }));
 }
 
+// Todas las filas de bloqueos_centro entre dos fechas (incluye 'anulado': el filtro de activos lo hace agendaBloqueos).
+async function getBloqueosCentroRango(desde: string, hasta: string): Promise<BloqueoCentro[]> {
+  const { data, error } = await supabase
+    .from('bloqueos_centro')
+    .select('fecha,motivo,origen')
+    .gte('fecha', desde)
+    .lte('fecha', hasta)
+    .order('fecha');
+  if (error) handleSupabaseError(error);
+  return (data ?? []).map((b: any) => ({ fecha: String(b.fecha).slice(0, 10), motivo: b.motivo ?? null, origen: b.origen ?? null }));
+}
+
 async function agregarBloqueoCentro(fecha: string, motivo: string): Promise<void> {
   const { error } = await supabase
     .from('bloqueos_centro')
@@ -2868,17 +2841,114 @@ async function restaurarFeriado(fecha: string): Promise<void> {
 // Bloquea o desbloquea un día puntual de un profesional (config_turnos.diasBloqueados, YYYY-MM-DD).
 // Es lo mismo que "Días bloqueados" en Configuración → Horarios; el bot no ofrece turnos ese día.
 async function setDiaBloqueadoProfesional(profesionalEmail: string, fecha: string, bloquear: boolean): Promise<void> {
+  await setDiasBloqueadosProfesional(profesionalEmail, [fecha], bloquear);
+}
+
+// Lee config_turnos del profesional, aplica el cambio y lo guarda conservando el resto de las claves.
+async function modificarConfigTurnos(profesionalEmail: string, cambiar: (config: any) => any): Promise<void> {
   const { data, error } = await supabase
     .from('profesionales').select('config_turnos').eq('email', profesionalEmail).single();
   if (error) handleSupabaseError(error);
   const config = data?.config_turnos ?? {};
-  const actuales: string[] = config.diasBloqueados ?? [];
-  const diasBloqueados = bloquear
-    ? [...new Set([...actuales, fecha])].sort()
-    : actuales.filter(d => d !== fecha);
   const { error: upErr } = await supabase
-    .from('profesionales').update({ config_turnos: { ...config, diasBloqueados } }).eq('email', profesionalEmail);
+    .from('profesionales').update({ config_turnos: { ...config, ...cambiar(config) } }).eq('email', profesionalEmail);
   if (upErr) handleSupabaseError(upErr);
+}
+
+// Bloquea o desbloquea varios días completos de un profesional de una vez (ej. un rango de vacaciones).
+async function setDiasBloqueadosProfesional(profesionalEmail: string, fechas: string[], bloquear: boolean): Promise<void> {
+  await modificarConfigTurnos(profesionalEmail, config => ({
+    diasBloqueados: bloquear
+      ? agregarDiasBloqueados(config.diasBloqueados ?? [], fechas)
+      : quitarDiasBloqueados(config.diasBloqueados ?? [], fechas),
+  }));
+}
+
+// Reemplaza los horarios bloqueados de un día del profesional (config_turnos.turnosBloqueados: {fecha, hora, motivo}).
+// `horas` vacío desbloquea todos los horarios de esa fecha. El bot lee el mismo campo.
+async function setTurnosBloqueadosDia(profesionalEmail: string, fecha: string, horas: string[], motivo?: string): Promise<void> {
+  await modificarConfigTurnos(profesionalEmail, config => ({
+    turnosBloqueados: reemplazarTurnosBloqueadosDelDia(config.turnosBloqueados ?? [], fecha, horas, motivo) as TurnoBloqueado[],
+  }));
+}
+
+// Cierra el centro (todos los profesionales) en esas fechas. Un feriado automático ('api') no se pisa; si estaba
+// marcado "Se atiende igual" ('anulado') se vuelve a cerrar como feriado. El resto queda como cierre 'manual'.
+async function bloquearCentroFechas(fechas: string[], motivo: string): Promise<{ bloqueadas: number; feriados: number }> {
+  if (fechas.length === 0) return { bloqueadas: 0, feriados: 0 };
+  const { data, error } = await supabase
+    .from('bloqueos_centro').select('fecha,origen').in('fecha', fechas);
+  if (error) handleSupabaseError(error);
+  const existentes = new Map((data ?? []).map((b: any) => [String(b.fecha).slice(0, 10), b.origen as string | null]));
+  const feriados = fechas.filter(f => existentes.get(f) === 'api');
+  const anulados = fechas.filter(f => existentes.get(f) === 'anulado');
+  const nuevas = fechas.filter(f => existentes.get(f) !== 'api' && existentes.get(f) !== 'anulado');
+  if (anulados.length) {
+    const { error: e1 } = await supabase.from('bloqueos_centro').update({ origen: 'api' }).in('fecha', anulados);
+    if (e1) handleSupabaseError(e1);
+  }
+  if (nuevas.length) {
+    const filas = nuevas.map(fecha => ({ fecha, motivo: motivo.trim() || MOTIVO_BLOQUEO_DEFAULT, origen: 'manual' }));
+    const { error: e2 } = await supabase.from('bloqueos_centro').upsert(filas, { onConflict: 'fecha' });
+    if (e2) handleSupabaseError(e2);
+  }
+  return { bloqueadas: nuevas.length + anulados.length, feriados: feriados.length };
+}
+
+// Quita cierres del centro en esas fechas: los manuales se borran y los feriados automáticos quedan "Se atiende igual".
+async function desbloquearCentroFechas(fechas: string[]): Promise<void> {
+  if (fechas.length === 0) return;
+  const { error: e1 } = await supabase.from('bloqueos_centro').update({ origen: 'anulado' }).in('fecha', fechas).eq('origen', 'api');
+  if (e1) handleSupabaseError(e1);
+  const { error: e2 } = await supabase.from('bloqueos_centro').delete().in('fecha', fechas).neq('origen', 'anulado');
+  if (e2) handleSupabaseError(e2);
+  const { error: e3 } = await supabase.from('bloqueos_centro').delete().in('fecha', fechas).is('origen', null);
+  if (e3) handleSupabaseError(e3);
+}
+
+export interface TurnoAfectadoBloqueo {
+  idTurno: string;
+  fechaTurno: string;
+  profesionalEmail: string;
+  estado: string;
+  paciente: string;  // "Apellido, Nombre"
+  telefono: string | null;
+}
+
+// Turnos no cancelados entre dos fechas (inclusive, hora Argentina), opcionalmente de un profesional:
+// los que quedan dentro de un bloqueo y hay que reprogramar a mano (no se cancelan solos).
+async function getTurnosEnRango(desde: string, hasta: string, profesionalEmail?: string | null): Promise<TurnoAfectadoBloqueo[]> {
+  let q = supabase
+    .from('turnos')
+    .select('id_turno,fecha_turno,profesional_email,estado,id_paciente,id_contacto,pacientes(apellido,nombres,telefono)')
+    .neq('estado', EstadoTurnoDia.CANCELADO)
+    .gte('fecha_turno', `${desde}T00:00:00-03:00`)
+    .lte('fecha_turno', `${hasta}T23:59:59-03:00`)
+    .order('fecha_turno');
+  if (profesionalEmail) q = q.eq('profesional_email', profesionalEmail);
+  const { data, error } = await q;
+  if (error) handleSupabaseError(error);
+  const filas = data ?? [];
+  const idsContacto = [...new Set(filas.filter((t: any) => !t.pacientes && t.id_contacto != null).map((t: any) => t.id_contacto))];
+  const prospectos = new Map<string, ProspectoBot>();
+  if (idsContacto.length) {
+    const cs = await selectProspectos(qq => qq.in('id_contacto', idsContacto));
+    cs.forEach((c: any) => prospectos.set(String(c.id_contacto), mapProspectoBot(c)));
+  }
+  return filas.map((t: any) => {
+    const p = Array.isArray(t.pacientes) ? t.pacientes[0] : t.pacientes;
+    const pr = t.id_contacto != null ? prospectos.get(String(t.id_contacto)) : undefined;
+    const ape = p?.apellido ?? pr?.apellido ?? '';
+    const nom = p?.nombres ?? pr?.nombres ?? '';
+    return {
+      idTurno: String(t.id_turno),
+      fechaTurno: t.fecha_turno,
+      profesionalEmail: t.profesional_email,
+      estado: t.estado,
+      paciente: [ape, nom].filter(Boolean).join(', ') || pr?.contactoNombre || 'Sin nombre',
+      telefono: p?.telefono ?? pr?.telefono ?? null,
+    };
+  });
 }
 
 // Marca qué bloques horarios ofrece el bot como cupo de primera consulta (config_turnos.horarios[].primeraVezBot).
@@ -2998,6 +3068,13 @@ export const api = {
   updateDetallesTurno,
   getDiasDisponiblesEnMes,
   getSlotsDisponibles,
+  // Bloqueos de agenda
+  getBloqueosCentroRango,
+  bloquearCentroFechas,
+  desbloquearCentroFechas,
+  setDiasBloqueadosProfesional,
+  setTurnosBloqueadosDia,
+  getTurnosEnRango,
   // Evoluciones
   createEvolucion,
   updateEvolucion,

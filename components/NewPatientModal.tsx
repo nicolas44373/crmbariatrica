@@ -1,5 +1,6 @@
 import React, { useState, useContext, useEffect, useMemo } from 'react';
-import { PacienteFiliatorio, UserRole, Profesional, ConfiguracionGeneral, Turno, DiaSemana, TurnoConPaciente, EstadoTurnoDia } from '../types';
+import { PacienteFiliatorio, UserRole, Profesional, ConfiguracionGeneral, Turno, DiaSemana, TurnoConPaciente, EstadoTurnoDia, BloqueoCentro } from '../types';
+import { isDiaBloqueado, filtrarSlotsBloqueados, generarSlotsDelDia } from '../services/agendaBloqueos';
 import { api } from '../services/mockApi';
 import { AuthContext } from '../App';
 import { format, addMinutes, getDay, endOfMonth, eachDayOfInterval, endOfWeek, isSameMonth, isToday, isSameDay, addMonths, isBefore, startOfMonth, startOfWeek, subMonths, startOfDay } from 'date-fns';
@@ -64,6 +65,7 @@ export default function NewPatientModal({ onClose, onSuccess, initialData = {}, 
     const [currentMonth, setCurrentMonth] = useState(new Date());
     const [monthlyAvailability, setMonthlyAvailability] = useState<Record<string, AvailabilityStatus>>({});
     const [isLoadingCalendar, setIsLoadingCalendar] = useState(true);
+    const [bloqueosCentro, setBloqueosCentro] = useState<BloqueoCentro[]>([]);
 
     const selectedProfesional = profesionales.find(p => p.email === profesionalEmail);
     const professionalConfig = config?.configuracionesProfesionales.find(h => h.profesionalEmail === profesionalEmail);
@@ -170,6 +172,13 @@ export default function NewPatientModal({ onClose, onSuccess, initialData = {}, 
     // --- Scheduling Logic (adapted from PatientDossier) ---
     // (A lot of this is copied and simplified from AgendarTurnoModal)
     // ... Calendar useEffects and handlers ...
+    // Feriados y cierres del centro del mes (bloquean a todos los profesionales)
+    useEffect(() => {
+        if (step !== 2) return;
+        api.getBloqueosCentroRango(format(startOfMonth(currentMonth), 'yyyy-MM-dd'), format(endOfMonth(currentMonth), 'yyyy-MM-dd'))
+            .then(setBloqueosCentro).catch(() => setBloqueosCentro([]));
+    }, [step, currentMonth]);
+
     useEffect(() => {
         if (step !== 2 || !professionalConfig) return;
         
@@ -185,19 +194,19 @@ export default function NewPatientModal({ onClose, onSuccess, initialData = {}, 
             if (isBefore(day, today)) {
                 newAvailability[dayKey] = 'pasado'; return;
             }
-            if (professionalConfig.diasBloqueados?.includes(dayKey)) {
+            if (isDiaBloqueado(dayKey, professionalConfig, bloqueosCentro)) {
                 newAvailability[dayKey] = 'bloqueado'; return;
             }
-            const workingBlocks = professionalConfig.horarios.filter(h => h.dia === getDay(day));
-            if (workingBlocks.length === 0) {
+            const slotsDia = generarSlotsDelDia(dayKey, professionalConfig);
+            if (slotsDia.length === 0) {
                  newAvailability[dayKey] = 'no-laboral'; return;
             }
-            newAvailability[dayKey] = 'disponible';
+            newAvailability[dayKey] = filtrarSlotsBloqueados(dayKey, slotsDia, professionalConfig, bloqueosCentro).length > 0 ? 'disponible' : 'bloqueado';
         });
         setMonthlyAvailability(newAvailability);
         setIsLoadingCalendar(false);
 
-    }, [step, currentMonth, professionalConfig]);
+    }, [step, currentMonth, professionalConfig, bloqueosCentro]);
 
     useEffect(() => {
         const calculateSlots = async () => {
@@ -208,23 +217,16 @@ export default function NewPatientModal({ onClose, onSuccess, initialData = {}, 
                 const turnosDelDia = await api.getTurnosPorFechaYProfesional(dateStr, profesionalEmail);
                 setBookedSlots(turnosDelDia.map(t => new Date(t.fechaTurno).getTime()));
 
-                const slots: Date[] = [];
-                const blocks = professionalConfig.horarios.filter(h => h.dia === getDay(selectedDate));
-                blocks.forEach(block => {
-                    let currentTime = new Date(`${dateStr}T${block.horaInicio}:00`);
-                    const endTime = new Date(`${dateStr}T${block.horaFin}:00`);
-                    while(currentTime < endTime) {
-                        slots.push(new Date(currentTime));
-                        currentTime = addMinutes(currentTime, professionalConfig.duracionTurnoMinutos);
-                    }
-                });
+                // Sin feriados / cierres / días ni horarios bloqueados del profesional
+                const slots: Date[] = filtrarSlotsBloqueados(dateStr, generarSlotsDelDia(dateStr, professionalConfig), professionalConfig, bloqueosCentro)
+                    .map(s => new Date(`${dateStr}T${s.horaInicio}:00`));
                 setAllSlots(slots);
 
             } catch(e) { console.error(e); } 
             finally { setIsLoadingSlots(false); }
         };
         calculateSlots();
-    }, [step, selectedDate, professionalConfig, profesionalEmail]);
+    }, [step, selectedDate, professionalConfig, profesionalEmail, bloqueosCentro]);
 
     const calendarDays = useMemo(() => {
         const monthStart = startOfMonth(currentMonth);

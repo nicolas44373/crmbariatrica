@@ -612,6 +612,7 @@ const ProfesionalCard = ({
 const parseConfigTurnos = (raw: any): ConfigTurnos => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaultConfig();
     return {
+        ...raw, // conserva claves que este formulario no edita (ej. turnosBloqueados, que también lee el bot)
         horarios: Array.isArray(raw.horarios) ? raw.horarios : [],
         diasBloqueados: Array.isArray(raw.diasBloqueados) ? raw.diasBloqueados : [],
         horariosEspeciales: Array.isArray(raw.horariosEspeciales) ? raw.horariosEspeciales : [],
