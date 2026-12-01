@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const BOT_JSON = process.env.BOT_JSON || 'C:/Users/nicol/Downloads/Bot_Plenus_WhatsApp_v14_19.json';
+export const BOT_JSON = process.env.BOT_JSON || 'C:/Users/nicol/Downloads/Bot_Plenus_WhatsApp_v14_20.json';
 export const wf = JSON.parse(fs.readFileSync(BOT_JSON, 'utf8'));
 export const nodo = (nombre) => {
   const n = wf.nodes.find((x) => x.name === nombre);
@@ -39,6 +39,8 @@ export async function correr(nombreNodo, { db, nodos = {}, entrada = {}, query =
   const conf = { ...CFG, ...cfg };
   const $ = (nombre) => {
     const json = nombre.startsWith('⚙️') ? { __cfg: conf } : nodos[nombre] ?? {};
+    // Un array en `nodos` representa varios ítems de salida de ese nodo.
+    if (Array.isArray(json)) return { first: () => ({ json: json[0] ?? {} }), all: () => json.map((j) => ({ json: j })), item: { json: json[0] ?? {} } };
     return { first: () => ({ json }), all: () => [{ json }], item: { json } };
   };
   const items = Array.isArray(entrada) ? entrada.map((json) => ({ json })) : [{ json: entrada }];
