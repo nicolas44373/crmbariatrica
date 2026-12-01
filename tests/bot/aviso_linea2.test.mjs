@@ -89,6 +89,29 @@ test('v14.20: apagado o sin la columna de marca → no se envía nada', async ()
   assert.match(sinCol.find((j) => j.tipo === 'resumen').errorAvisoLinea2, /aviso_linea2_at/);
 });
 
+test('v14.22: Preparar marca a los elegidos ANTES de enviar (un PATCH por tanda)', async () => {
+  const pacientes = Array.from({ length: 3 }, (_, i) => P(`P-${i + 1}`, `N${i}`, `381539117${i}`));
+  const { llamadas } = await correr('Preparar Envíos del Sistema', {
+    db: armarDb({ pacientes, atendidos: pacientes.map((p) => visita(p.id_paciente)) }), ahora: AHORA,
+    cfg: { AUSENCIA_ACTIVO: 'false', RESCATE_ACTIVO: 'false', ESTANCAMIENTO_ACTIVO: 'false', AVISO_L2_ACTIVO: 'true', AVISO_L2_POR_DIA: '100' },
+  });
+  const marca = llamadas.filter((l) => l.method === 'PATCH' && l.ruta.startsWith('pacientes?id_paciente=in.'));
+  assert.equal(marca.length, 1);
+  assert.match(marca[0].ruta, /in\.\(P-1,P-2,P-3\)&aviso_linea2_at=is\.null/);
+  assert.ok(marca[0].body.aviso_linea2_at);
+});
+
+test('v14.22: Registrar procesa los 100 ítems aunque uno falle (antes se cortaba)', async () => {
+  const prep = Array.from({ length: 100 }, (_, i) => ({ tipo: 'aviso_linea2', idPaciente: `P-${i}`, telefono: `38153900${String(i).padStart(2, '0')}`, phoneNumberId: 'L2', textoRegistro: `Hola ${i}` }));
+  const { salida, llamadas } = await correr('Registrar Envíos del Sistema', {
+    nodos: { 'Preparar Envíos del Sistema': prep },
+    entrada: prep.map((_, i) => ({ messages: [{ id: `wamid.${i}` }] })),
+    db: async (m, r, o) => { if (m === 'POST' && r === 'whatsapp_mensajes' && o.body?.texto === 'Hola 7') throw new Error('falla puntual'); return []; },
+  });
+  assert.equal(llamadas.filter((l) => l.method === 'PATCH' && l.ruta.startsWith('pacientes?id_paciente=eq.')).length, 100);
+  assert.equal(salida[0].json.enviados, 100);
+});
+
 test('v14.20: Registrar marca al paciente aunque Meta rechace el envío, y deja la conversación en la Línea 2', async () => {
   const prep = [
     { tipo: 'aviso_linea2', idPaciente: 'P-1', telefono: '3815391177', phoneNumberId: 'L2', textoRegistro: 'Hola, Ana.' },
