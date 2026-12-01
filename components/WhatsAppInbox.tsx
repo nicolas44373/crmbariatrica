@@ -75,10 +75,14 @@ function etiquetaDia(iso: string): string {
     return d.toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long', year: d.getFullYear() === hoy.getFullYear() ? undefined : 'numeric' });
 }
 
-function esNoLeida(c: WhatsAppConversacion): boolean {
-    if (!c.ultimoMensajeFecha) return false;
+// "Sin leer" = la secretaría tiene que responder: el chat está derivado (o lo tomó una persona) y la persona
+// escribió después de la última vez que alguien del equipo lo abrió. Los chats que atiende el bot, las respuestas
+// del bot y los mensajes automáticos (recordatorios, avisos) no cuentan.
+export function esNoLeida(c: Pick<WhatsAppConversacion, 'derivado' | 'modo' | 'ultimoMensajePacienteAt' | 'ultimaLectura'>): boolean {
+    if (!c.derivado && c.modo !== 'humano') return false;
+    if (!c.ultimoMensajePacienteAt) return false;
     if (!c.ultimaLectura) return true;
-    return new Date(c.ultimoMensajeFecha).getTime() > new Date(c.ultimaLectura).getTime();
+    return new Date(c.ultimoMensajePacienteAt).getTime() > new Date(c.ultimaLectura).getTime();
 }
 
 // "PEREZ GOMEZ" → "Perez Gomez"

@@ -490,6 +490,7 @@ export interface WhatsAppConversacion {
     intentosVerificacion: number; // verificaciones por DNI fallidas (a las 2 el bot deja de intentar por 24 h)
     intentosAgenda: number; // horarios rechazados seguidos (a los 2 el bot deja de ofrecer y deriva)
     ultimoMensajeSistemaAt: string | null; // última plantilla automática (recordatorio, confirmación, rescate…)
+    ultimoMensajePacienteAt: string | null; // último mensaje que escribió la persona (no el bot ni el sistema)
     linea: string | null; // phone_number_id de Meta por el que escribió por última vez (línea 1 o 2)
 }
 

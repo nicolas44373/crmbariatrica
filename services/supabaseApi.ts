@@ -2203,6 +2203,7 @@ function mapWhatsAppConversacion(row: any): WhatsAppConversacion {
     intentosVerificacion: Number(row.intentos_verificacion) || 0,
     intentosAgenda: Number(row.intentos_agenda) || 0,
     ultimoMensajeSistemaAt: row.ultimo_mensaje_sistema_at ?? null,
+    ultimoMensajePacienteAt: row.ultimo_mensaje_paciente_at ?? null,
     linea: row.linea ?? null,
   };
 }
