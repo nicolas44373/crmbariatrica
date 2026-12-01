@@ -706,10 +706,10 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
         catch (e: any) { setError(e?.message ?? 'No se pudo actualizar el prospecto.'); }
     };
     const confirmarTurno = async (idTurno: string) => {
-        if (!window.confirm('Se marca el turno como confirmado y se le envía la confirmación por WhatsApp. ¿Continuar?')) return;
+        if (!window.confirm('Se le envía al paciente un WhatsApp con los datos del turno. El turno sigue "Sin confirmar" hasta que el paciente confirme con el recordatorio. ¿Continuar?')) return;
         setConfirmandoTurno(idTurno);
         try { await api.confirmarTurnoYAvisarWhatsApp(idTurno, email); cargarDatosContacto(); if (seleccionada) await cargarMensajes(seleccionada); }
-        catch (e: any) { setError(e?.message ?? 'No se pudo confirmar el turno.'); }
+        catch (e: any) { setError(e?.message ?? 'No se pudo avisar el turno.'); }
         finally { setConfirmandoTurno(null); }
     };
 
@@ -1298,7 +1298,7 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
                                                         {(t.estado === 'AGENDADO' || t.estado === 'CONFIRMADO') && (
                                                             <button onClick={() => confirmarTurno(t.idTurno)} disabled={confirmandoTurno === t.idTurno}
                                                                 className="ml-auto text-sky-600 hover:underline disabled:opacity-50">
-                                                                {confirmandoTurno === t.idTurno ? 'Enviando…' : t.estado === 'CONFIRMADO' ? 'Reenviar confirmación' : 'Confirmar y avisar'}
+                                                                {confirmandoTurno === t.idTurno ? 'Enviando…' : 'Avisar turno por WhatsApp'}
                                                             </button>
                                                         )}
                                                     </p>

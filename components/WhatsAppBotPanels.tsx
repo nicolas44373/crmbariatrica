@@ -270,7 +270,7 @@ export function PanelSinConfirmar({
     const confirmar = async (t: TurnoSinConfirmar) => {
         if (!window.confirm(`Se marca el turno de ${t.paciente} como confirmado y se le envía la confirmación por WhatsApp. ¿Continuar?`)) return;
         setConfirmando(t.idTurno); setError(null);
-        try { await api.confirmarTurnoYAvisarWhatsApp(t.idTurno, email); onRecargar(); }
+        try { await api.confirmarTurnoYAvisarWhatsApp(t.idTurno, email, true); onRecargar(); }
         catch (e: any) { setError(e?.message ?? 'No se pudo confirmar el turno.'); }
         finally { setConfirmando(null); }
     };
