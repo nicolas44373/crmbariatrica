@@ -6,7 +6,7 @@
 // Le manda UN mensaje con todos sus turnos de hoy y el mismo botón "Confirmo asistencia" (payload CONFIRMAR_DIA_…),
 // y deja una tarea para la secretaría. Es de los mismos turnos: no cuenta como otro recordatorio pendiente
 // (la confirmación escrita cuenta días con recordatorio_enviado_at, y esta marca es otra columna).
-// Los turnos virtuales no reciben el breve hasta que esté aprobado su texto (1.14: sin la dirección).
+// Los turnos virtuales NO reciben el breve (decisión del 02/12/2026): ese día les escribe la secretaría para coordinar la videollamada.
 const AHORA = Date.now();
 const horaArNum = Number(new Date(AHORA).toLocaleString('en-GB', { timeZone: AR_TZ, hour: '2-digit', hourCycle: 'h23' }));
 if (horaArNum < 7 || horaArNum > 21) return [];
@@ -43,7 +43,7 @@ for (const [idPaciente, lista] of porPaciente) {
   if (lista.some((t) => t.recordatorio_breve_at)) continue;          // ya recibió el breve
   if (!lista.some((t) => t.recordatorio_enviado_at)) continue;       // nunca se le pidió confirmación
   const pendientes = lista.filter((t) => t.estado === 'AGENDADO');
-  if (pendientes.some((t) => t.es_videoconsulta)) { omitidosVirtual.push(idPaciente); continue; }
+  if (pendientes.some((t) => t.es_videoconsulta)) { omitidosVirtual.push(idPaciente); continue; } // virtual: lo coordina la secretaría
   elegidos.push({ idPaciente, turnos: pendientes });
 }
 if (!elegidos.length) return [{ json: { hoy, enviados: 0, omitidosVirtual: omitidosVirtual.length } }];

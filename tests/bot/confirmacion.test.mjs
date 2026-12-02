@@ -29,6 +29,32 @@ test('1.1/1.3: un turno → plantilla de un turno, nombre de pila con mayúscula
   assert.deepEqual(tpl.components[0].parameters.map((p) => p.text), ['Lucrecia', 'jueves 3 de diciembre', '16:20', 'la Dra. María José Alascio']);
 });
 
+const aprobadasConVirtual = (o) => (o.method === 'GET' || !o.method)
+  ? { data: ['plenus_recordatorio_turno', 'plenus_recordatorio_varios', 'plenus_recordatorio_virtual'].map((name) => ({ name, status: 'APPROVED' })) }
+  : { messages: [{ id: 'wamid.x' }] };
+
+test('1.14: turno virtual → plantilla virtual sin la dirección', async () => {
+  const { salida } = await correr('Preparar Recordatorios', { entrada: [{ ...t('t1', '20:00', 'jpmendoza@plenus.ar'), es_videoconsulta: true }], db: dbRec, meta: aprobadasConVirtual });
+  assert.equal(salida.length, 1);
+  const tpl = salida[0].json.metaPayload.template;
+  assert.equal(tpl.name, 'plenus_recordatorio_virtual');
+  assert.deepEqual(tpl.components[0].parameters.map((p) => p.text), ['Lucrecia', 'jueves 3 de diciembre', '20:00', 'el Dr. Juan Pablo Mendoza']);
+  assert.doesNotMatch(salida[0].json.textoRegistro, /Torre Vittalia/);
+  assert.match(salida[0].json.textoRegistro, /tenés tu consulta virtual con el Dr\. Juan Pablo Mendoza\. Ese horario está reservado especialmente para vos\. La secretaría te va a escribir por acá antes de la consulta para coordinar la videollamada\./);
+});
+
+test('1.14: virtual + presencial el mismo día → el presencial con dirección y el virtual aparte, sin dirección', async () => {
+  const { salida } = await correr('Preparar Recordatorios', { entrada: [t('t1', '16:20'), { ...t('t2', '20:00', 'jpmendoza@plenus.ar'), es_videoconsulta: true }], db: dbRec, meta: aprobadasConVirtual });
+  assert.equal(salida.length, 2);
+  const nombres = salida.map((s) => s.json.metaPayload.template.name).sort();
+  assert.deepEqual(nombres, ['plenus_recordatorio_turno', 'plenus_recordatorio_virtual']);
+});
+
+test('1.14: mientras Meta no apruebe la virtual, sale la común (como hasta ahora)', async () => {
+  const { salida } = await correr('Preparar Recordatorios', { entrada: [{ ...t('t1', '20:00'), es_videoconsulta: true }], db: dbRec, meta: aprobadas });
+  assert.equal(salida[0].json.metaPayload.template.name, 'plenus_recordatorio_turno');
+});
+
 test('1.1: el botón del recordatorio confirma SOLO los turnos de ese paciente ese día y responde "Gracias, {nombre}. Te esperamos."', async () => {
   const db = (m, r) => {
     if (m === 'PATCH' && r.startsWith('turnos?')) return [{ id_turno: 't1', id_paciente: 'P1' }, { id_turno: 't2', id_paciente: 'P1' }];

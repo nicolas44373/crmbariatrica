@@ -17,7 +17,7 @@ export const CFG = {
   WA_TEMPLATE_RESCATE_HIBERNADO: 'plenus_rescate_hibernado', WA_TEMPLATE_AUSENCIA: 'plenus_aviso_ausencia', ESTADO_AUSENTE: 'AUSENTE',
   AGRUPAR_SEGUNDOS: '8', RESCATE_DESDE: '', POSTBARIATRICO_ACTIVO: 'false',
   RECORDATORIO_BREVE_ACTIVO: 'true', WA_TEMPLATE_RECORDATORIO_BREVE: 'plenus_recordatorio_breve', WA_TEMPLATE_RECORDATORIO_BREVE_VARIOS: 'plenus_recordatorio_breve_varios',
-  META_ACCESS_TOKEN: 't', WA_TEMPLATE_RECORDATORIO: 'plenus_recordatorio_turno', WA_TEMPLATE_RECORDATORIO_VARIOS: 'plenus_recordatorio_varios',
+  META_ACCESS_TOKEN: 't', WA_TEMPLATE_RECORDATORIO: 'plenus_recordatorio_turno', WA_TEMPLATE_RECORDATORIO_VARIOS: 'plenus_recordatorio_varios', WA_TEMPLATE_RECORDATORIO_VIRTUAL: 'plenus_recordatorio_virtual',
 };
 
 // Fecha "ahora" fija: un Date que devuelve siempre el instante indicado al construirse sin argumentos.

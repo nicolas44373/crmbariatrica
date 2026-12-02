@@ -48,7 +48,7 @@ wf.nodes.push(
   { parameters: { rule: { interval: [{ field: 'cronExpression', expression: '*/10 7-21 * * *' }] } }, id: crypto.randomUUID(), name: CRON, type: cron15.type, typeVersion: cron15.typeVersion, position: [0, Y] },
   { parameters: { jsCode: cfgSin.parameters.jsCode.replace('CONFIGURACIÓN DE ESTA RAMA (Sin confirmar)', 'CONFIGURACIÓN DE ESTA RAMA (Recordatorio breve)') }, id: crypto.randomUUID(), name: CFGN, type: cfgSin.type, typeVersion: cfgSin.typeVersion, position: [240, Y] },
   { parameters: { jsCode: preludio + nombresProf + snippet }, id: crypto.randomUUID(), name: BREVE, type: avisar.type, typeVersion: avisar.typeVersion, position: [480, Y], onError: 'continueRegularOutput' },
-  { parameters: { content: '## Recordatorio breve 2 h antes (cada 10 min, 7 a 21 h)\nSi el paciente no confirmó, 2 horas antes de su primer turno del día le manda la plantilla plenus_recordatorio_breve (o _varios) con el botón "Confirmo asistencia", una sola vez, y deja una tarea "[Sin confirmar hoy]" para la secretaría. No envía nada mientras Meta no apruebe la plantilla. Los turnos virtuales quedan afuera hasta tener su texto (1.14).', height: 200, width: 760, color: 3 }, id: crypto.randomUUID(), name: 'Nota recordatorio breve', type: 'n8n-nodes-base.stickyNote', typeVersion: 1, position: [0, Y - 224] },
+  { parameters: { content: '## Recordatorio breve 2 h antes (cada 10 min, 7 a 21 h)\nSi el paciente no confirmó, 2 horas antes de su primer turno del día le manda la plantilla plenus_recordatorio_breve (o _varios) con el botón "Confirmo asistencia", una sola vez, y deja una tarea "[Sin confirmar hoy]" para la secretaría. No envía nada mientras Meta no apruebe la plantilla. Los turnos virtuales no lo reciben: ese día les escribe la secretaría.', height: 200, width: 760, color: 3 }, id: crypto.randomUUID(), name: 'Nota recordatorio breve', type: 'n8n-nodes-base.stickyNote', typeVersion: 1, position: [0, Y - 224] },
 );
 wf.connections[CRON] = { main: [[{ node: CFGN, type: 'main', index: 0 }]] };
 wf.connections[CFGN] = { main: [[{ node: BREVE, type: 'main', index: 0 }]] };
@@ -124,6 +124,34 @@ reemplazar('Guardar Mensaje Saliente (Bot)',
   "    } catch (e) { /* ante la duda, se envía */ }\n" +
   "  }\n" +
   "}\n");
+
+// 7) Pedidos 1.14 (caso Milagros Mazzucco): el recordatorio de un turno VIRTUAL no lleva la dirección.
+//    Plantilla plenus_recordatorio_virtual (texto aprobado el 02/12). Un turno virtual va en su propio mensaje;
+//    mientras Meta no la apruebe, se usa la común (como hasta ahora).
+for (const n of wf.nodes.filter((x) => x.name.startsWith('⚙️ Config'))) {
+  const viejo = "WA_TEMPLATE_RECORDATORIO_VIRTUAL: v('WA_TEMPLATE_RECORDATORIO_VIRTUAL') || null,";
+  if (!n.parameters.jsCode.includes(viejo)) throw new Error(n.name + ' sin WA_TEMPLATE_RECORDATORIO_VIRTUAL');
+  n.parameters.jsCode = n.parameters.jsCode.replace(viejo, () => "WA_TEMPLATE_RECORDATORIO_VIRTUAL: v('WA_TEMPLATE_RECORDATORIO_VIRTUAL') || 'plenus_recordatorio_virtual',");
+}
+reemplazar('Preparar Recordatorios',
+  'let nuevasAprobadas = false;\n',
+  'let nuevasAprobadas = false;\nlet virtualAprobada = false; // 1.14: recordatorio de turno virtual, sin la dirección\n');
+reemplazar('Preparar Recordatorios',
+  '  nuevasAprobadas = ok.has(CFG.WA_TEMPLATE_RECORDATORIO) && ok.has(CFG.WA_TEMPLATE_RECORDATORIO_VARIOS);\n',
+  '  nuevasAprobadas = ok.has(CFG.WA_TEMPLATE_RECORDATORIO) && ok.has(CFG.WA_TEMPLATE_RECORDATORIO_VARIOS);\n' +
+  '  virtualAprobada = nuevasAprobadas && !!CFG.WA_TEMPLATE_RECORDATORIO_VIRTUAL && ok.has(CFG.WA_TEMPLATE_RECORDATORIO_VIRTUAL);\n');
+reemplazar('Preparar Recordatorios',
+  "  const k = nuevasAprobadas ? `${t.id_paciente}|${fechaAR(t.fecha_turno)}` : `${t.id_paciente}|${fechaAR(t.fecha_turno)}|${t.id_turno}`;\n",
+  "  // Un turno virtual va en su propio mensaje (plantilla sin dirección); los presenciales del día, juntos.\n" +
+  "  const k = nuevasAprobadas ? `${t.id_paciente}|${fechaAR(t.fecha_turno)}${virtualAprobada && t.es_videoconsulta ? `|v${t.id_turno}` : ''}` : `${t.id_paciente}|${fechaAR(t.fecha_turno)}|${t.id_turno}`;\n");
+reemplazar('Preparar Recordatorios',
+  '  } else if (lista.length === 1) {\n',
+  '  } else if (virtualAprobada && lista.length === 1 && lista[0].es_videoconsulta) {\n' +
+  '    const hora = horaAR(lista[0].fecha_turno);\n' +
+  '    plantilla = CFG.WA_TEMPLATE_RECORDATORIO_VIRTUAL;\n' +
+  '    parametros = [nombre, dia, hora, prof(lista[0])];\n' +
+  '    textoRegistro = `Hola, ${nombre}. Mañana ${dia} a las ${hora} tenés tu consulta virtual con ${prof(lista[0])}. Ese horario está reservado especialmente para vos. La secretaría te va a escribir por acá antes de la consulta para coordinar la videollamada. ${PIE}`;\n' +
+  '  } else if (lista.length === 1) {\n');
 
 wf.name = (wf.name || '').replace(/v14[._]\d+/, 'v14.24');
 fs.writeFileSync(OUT, JSON.stringify(wf, null, 2));
