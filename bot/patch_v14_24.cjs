@@ -92,6 +92,39 @@ reemplazar('Armar Mensaje',
   "{ type: 'body', parameters: (b.parametros || []).map((t) => ({ type: 'text', text: String(t) })) }] } };",
   "...((b.parametros || []).length ? [{ type: 'body', parameters: b.parametros.map((t) => ({ type: 'text', text: String(t) })) }] : [])] } };");
 
+// 6) Pedidos 1.8 (caso Ybarra, 01/12): tres mensajes de texto con 14 y 9 s de diferencia recibieron tres respuestas.
+//    a) Espera para agrupar: 8 → 15 s.
+//    b) Antes de enviar: si mientras el agente pensaba llegó otro mensaje de la persona, esta respuesta no se envía
+//       (la ejecución de ese último mensaje responde todo el lote). Excepción: si esta vuelta ya hizo una gestión
+//       (agendar, pre-reservar, derivar, registrar…), se envía igual para no perder lo hecho.
+let nAgrupar = 0;
+for (const n of wf.nodes.filter((x) => x.name.startsWith('⚙️ Config'))) {
+  const c = n.parameters.jsCode;
+  const viejo = "AGRUPAR_SEGUNDOS: v('AGRUPAR_SEGUNDOS') || '8',";
+  if (c.includes(viejo)) { n.parameters.jsCode = c.replace(viejo, () => "AGRUPAR_SEGUNDOS: v('AGRUPAR_SEGUNDOS') || '15',"); nAgrupar++; }
+}
+if (!nAgrupar) throw new Error('no encontré AGRUPAR_SEGUNDOS');
+reemplazar('Guardar Mensaje Saliente (Bot)',
+  "const ev = $('Evaluar Paciente').first().json;\n",
+  "const ev = $('Evaluar Paciente').first().json;\n" +
+  "// ── v14.24 (1.8): si llegó otro mensaje de la persona mientras el agente pensaba, responde la ejecución de ese mensaje ──\n" +
+  "{\n" +
+  "  const GESTIONES = ['agendar_nuevo_turno', 'pre_reservar_primera_consulta', 'reprogramar_turno', 'cancelar_turno_existente', 'confirmar_turnos', 'derivar_a_secretaria', 'registrar_prospecto', 'anotar_en_ficha'];\n" +
+  "  const pasosAg = Array.isArray($input.first().json.intermediateSteps) ? $input.first().json.intermediateSteps : [];\n" +
+  "  const hizoGestion = pasosAg.some((p) => GESTIONES.includes(p?.action?.tool));\n" +
+  "  let msgId = null;\n" +
+  "  try { msgId = $('Agrupar mensajes seguidos').first().json.messageId || null; } catch (e) { msgId = null; }\n" +
+  "  if (!hizoGestion && msgId) {\n" +
+  "    try {\n" +
+  "      const yo = (await sb('GET', `whatsapp_mensajes?message_id=eq.${enc(msgId)}&select=fecha&limit=1`))?.[0];\n" +
+  "      if (yo?.fecha) {\n" +
+  "        const nuevo = await sb('GET', `whatsapp_mensajes?telefono=eq.${enc(ev.from)}&remitente=eq.paciente&fecha=gt.${enc(yo.fecha)}&select=fecha&limit=1`);\n" +
+  "        if (nuevo?.length) return []; // la respuesta la da la ejecución del mensaje más nuevo, con todo el lote\n" +
+  "      }\n" +
+  "    } catch (e) { /* ante la duda, se envía */ }\n" +
+  "  }\n" +
+  "}\n");
+
 wf.name = (wf.name || '').replace(/v14[._]\d+/, 'v14.24');
 fs.writeFileSync(OUT, JSON.stringify(wf, null, 2));
 console.log('OK ->', OUT, '|', wf.name, '| configs:', configs.length);
