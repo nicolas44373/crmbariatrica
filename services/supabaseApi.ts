@@ -1147,15 +1147,15 @@ async function updateDetallesTurno(
 }
 
 async function simulateDailyTrigger(): Promise<{ message: string; changes: number }> {
-  // Mark missed appointments as AUSENTE
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayEnd = yesterday.toISOString().split('T')[0] + 'T23:59:59';
-  await supabase
+  // Turnos de días anteriores sin llegada registrada → AUSENTE (mismo criterio que el bot a las 7 h).
+  const hoyAR = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+  const { error: errAus } = await supabase
     .from('turnos')
     .update({ estado: EstadoTurnoDia.AUSENTE })
     .in('estado', [EstadoTurnoDia.AGENDADO, EstadoTurnoDia.CONFIRMADO])
-    .lt('fecha_turno', yesterdayEnd);
+    .is('hora_llegada', null)
+    .lt('fecha_turno', `${hoyAR}T00:00:00-03:00`);
+  if (errAus) handleSupabaseError(errAus);
 
   // El pase de PERIOPERATORIO a POSBARIATRICO ya no se hace por fecha: solo al guardar la fecha realizada
   // de la cirugía (updateCirugia).

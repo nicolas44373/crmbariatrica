@@ -80,13 +80,13 @@ export default function VistaDiariaProfesional({ onSelectPatient, date }: VistaD
             .then(async allTurnos => {
                 let myTurnos = allTurnos.filter(t => t.profesionalEmail === user.email && t.estado !== EstadoTurnoDia.CANCELADO);
 
-                // Auto-mark AUSENTE for past days with unresolved appointments
+                // Días pasados: AUSENTE solo si no se registró la llegada (AGENDADO o CONFIRMADO sin hora de llegada).
+                // "En espera" tiene llegada registrada: no se toca.
                 if (isPastDay) {
                     const pendingIds = myTurnos
                         .filter(t =>
-                            t.estado === EstadoTurnoDia.AGENDADO ||
-                            t.estado === EstadoTurnoDia.CONFIRMADO ||
-                            t.estado === EstadoTurnoDia.EN_ESPERA
+                            (t.estado === EstadoTurnoDia.AGENDADO || t.estado === EstadoTurnoDia.CONFIRMADO) &&
+                            !t.horaLlegada
                         )
                         .map(t => t.idTurno);
 
