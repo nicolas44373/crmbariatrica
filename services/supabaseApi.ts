@@ -2653,19 +2653,11 @@ async function reiniciarIntentosBotWhatsApp(telefono: string): Promise<void> {
 
 // n8n le manda al paciente la plantilla con los datos del turno (presencial o virtual).
 // Estados: PRE_RESERVA (bot) → AGENDADO (secretaría) → CONFIRMADO solo cuando confirma el paciente
-// (botón del recordatorio del día anterior). Por eso avisar NO confirma: marcarConfirmado solo se usa
-// en "Turnos sin confirmar", cuando la secretaria habló con el paciente y él confirmó su asistencia.
-async function confirmarTurnoYAvisarWhatsApp(idTurno: string, emailSecretaria: string, marcarConfirmado = false): Promise<void> {
+// (botón del recordatorio o confirmación escrita al bot). Por eso avisar NO confirma, y no hay marca manual
+// de CONFIRMADO en el CRM (Pedidos 1.1).
+async function confirmarTurnoYAvisarWhatsApp(idTurno: string, emailSecretaria: string): Promise<void> {
   if (!N8N_WHATSAPP_CONFIRM_URL) {
     throw new Error('Falta configurar VITE_N8N_WHATSAPP_CONFIRM_URL (webhook whatsapp-confirmar-prereserva de n8n).');
-  }
-  if (marcarConfirmado) {
-    const { error } = await supabase
-      .from('turnos')
-      .update({ estado: EstadoTurnoDia.CONFIRMADO })
-      .eq('id_turno', idTurno)
-      .eq('estado', EstadoTurnoDia.AGENDADO);
-    if (error) handleSupabaseError(error);
   }
   await postN8n(N8N_WHATSAPP_CONFIRM_URL, { id_turno: idTurno, email_secretaria: emailSecretaria });
 }

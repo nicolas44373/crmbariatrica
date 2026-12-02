@@ -1,0 +1,61 @@
+// Bot v14.24 (Pedidos 1.1 y 1.2): recordatorio breve 2 horas antes del primer turno del día, solo si el paciente
+// no confirmó, con alerta (tarea) para la secretaría. Rama nueva: cron cada 10 min → ⚙️ Config (Recordatorio breve)
+// → "Recordatorio breve 2 h antes". No envía nada hasta que Meta apruebe la plantilla plenus_recordatorio_breve.
+// Requiere en Supabase: turnos.recordatorio_breve_at (bot/v14_24/sql.sql).
+// Uso: node bot/patch_v14_24.cjs  (lee v14_23 de Descargas, escribe v14_24)
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const DIR = 'C:/Users/nicol/Downloads/';
+const IN = DIR + 'Bot_Plenus_WhatsApp_v14_23.json';
+const OUT = DIR + 'Bot_Plenus_WhatsApp_v14_24.json';
+const wf = JSON.parse(fs.readFileSync(IN, 'utf8'));
+const snippet = fs.readFileSync(path.join(__dirname, 'v14_24', 'recordatorio_breve.js'), 'utf8');
+const nodo = (nombre) => { const n = wf.nodes.find((x) => x.name === nombre); if (!n) throw new Error('No existe el nodo ' + nombre); return n; };
+const entre = (texto, desde, hasta) => {
+  const i = texto.indexOf(desde), j = texto.indexOf(hasta, i);
+  if (i < 0 || j < 0) throw new Error(`no encontré el tramo "${desde}" … "${hasta}"`);
+  return texto.slice(i, j);
+};
+
+// 1) Configuración nueva en todos los ⚙️ Config
+const ANCLA_CFG = "  WA_TEMPLATE_RECORDATORIO_VIRTUAL: v('WA_TEMPLATE_RECORDATORIO_VIRTUAL') || null,";
+const CFG_NUEVA =
+  "  // Recordatorio breve 2 h antes (1.1): solo si no confirmó. No envía hasta que Meta apruebe la plantilla.\n" +
+  "  RECORDATORIO_BREVE_ACTIVO: v('RECORDATORIO_BREVE_ACTIVO') || 'true',\n" +
+  "  WA_TEMPLATE_RECORDATORIO_BREVE: v('WA_TEMPLATE_RECORDATORIO_BREVE') || 'plenus_recordatorio_breve',               // {{1}} nombre, {{2}} hora, {{3}} profesional + botón\n" +
+  "  WA_TEMPLATE_RECORDATORIO_BREVE_VARIOS: v('WA_TEMPLATE_RECORDATORIO_BREVE_VARIOS') || 'plenus_recordatorio_breve_varios', // {{1}} nombre, {{2}} turnos + botón\n" +
+  ANCLA_CFG;
+const configs = wf.nodes.filter((n) => n.name.startsWith('⚙️ Config') && (n.parameters.jsCode || '').includes(ANCLA_CFG));
+if (configs.length !== wf.nodes.filter((n) => n.name.startsWith('⚙️ Config')).length) throw new Error('algún ⚙️ Config no tiene el ancla');
+for (const n of configs) n.parameters.jsCode = n.parameters.jsCode.replace(ANCLA_CFG, () => CFG_NUEVA);
+
+// 2) Rama nueva (copias del cron y la config de "Sin confirmar")
+const cron15 = nodo('Cron diario 15 hs (turnos sin confirmar)');
+const cfgSin = nodo('⚙️ Config (Sin confirmar)');
+const avisar = nodo('Avisar Turnos Sin Confirmar');
+const prep = nodo('Preparar Recordatorios');
+const Y = 4400;
+const CRON = 'Cron cada 10 min (recordatorio breve)';
+const CFGN = '⚙️ Config (Recordatorio breve)';
+const BREVE = 'Recordatorio breve 2 h antes';
+
+const preludio = entre(avisar.parameters.jsCode, '// Configuración leída del nodo', '// Control de las 15:00')
+  .split('⚙️ Config (Sin confirmar)').join(CFGN);
+const nombresProf = entre(prep.parameters.jsCode, '// Nombre de cada profesional', '// Un solo recordatorio por paciente');
+
+wf.nodes.push(
+  { parameters: { rule: { interval: [{ field: 'cronExpression', expression: '*/10 7-21 * * *' }] } }, id: crypto.randomUUID(), name: CRON, type: cron15.type, typeVersion: cron15.typeVersion, position: [0, Y] },
+  { parameters: { jsCode: cfgSin.parameters.jsCode.replace('CONFIGURACIÓN DE ESTA RAMA (Sin confirmar)', 'CONFIGURACIÓN DE ESTA RAMA (Recordatorio breve)') }, id: crypto.randomUUID(), name: CFGN, type: cfgSin.type, typeVersion: cfgSin.typeVersion, position: [240, Y] },
+  { parameters: { jsCode: preludio + nombresProf + snippet }, id: crypto.randomUUID(), name: BREVE, type: avisar.type, typeVersion: avisar.typeVersion, position: [480, Y], onError: 'continueRegularOutput' },
+  { parameters: { content: '## Recordatorio breve 2 h antes (cada 10 min, 7 a 21 h)\nSi el paciente no confirmó, 2 horas antes de su primer turno del día le manda la plantilla plenus_recordatorio_breve (o _varios) con el botón "Confirmo asistencia", una sola vez, y deja una tarea "[Sin confirmar hoy]" para la secretaría. No envía nada mientras Meta no apruebe la plantilla. Los turnos virtuales quedan afuera hasta tener su texto (1.14).', height: 200, width: 760, color: 3 }, id: crypto.randomUUID(), name: 'Nota recordatorio breve', type: 'n8n-nodes-base.stickyNote', typeVersion: 1, position: [0, Y - 224] },
+);
+wf.connections[CRON] = { main: [[{ node: CFGN, type: 'main', index: 0 }]] };
+wf.connections[CFGN] = { main: [[{ node: BREVE, type: 'main', index: 0 }]] };
+
+// 3) La nota de "Sin confirmar" (cron de las 15 h, apagado) ya no describe lo vigente
+nodo('Nota sin confirmar').parameters.content = '## Turnos sin confirmar (15 hs) — APAGADO\nReemplazado por el recordatorio breve 2 h antes (Pedidos 1.1). La lista sigue en el CRM: WhatsApp → Sin confirmar.';
+
+wf.name = (wf.name || '').replace(/v14[._]\d+/, 'v14.24');
+fs.writeFileSync(OUT, JSON.stringify(wf, null, 2));
+console.log('OK ->', OUT, '|', wf.name, '| configs:', configs.length);

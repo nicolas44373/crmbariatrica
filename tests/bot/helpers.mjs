@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const BOT_JSON = process.env.BOT_JSON || 'C:/Users/nicol/Downloads/Bot_Plenus_WhatsApp_v14_23.json';
+export const BOT_JSON = process.env.BOT_JSON || 'C:/Users/nicol/Downloads/Bot_Plenus_WhatsApp_v14_24.json';
 export const wf = JSON.parse(fs.readFileSync(BOT_JSON, 'utf8'));
 export const nodo = (nombre) => {
   const n = wf.nodes.find((x) => x.name === nombre);
@@ -16,6 +16,8 @@ export const CFG = {
   WA_TEMPLATE_ESTANCAMIENTO: 'plenus_estancamiento', WA_TEMPLATE_RESCATE_TIBIO: 'plenus_rescate_tibio', WA_TEMPLATE_RESCATE_FRIO: 'plenus_rescate_frio',
   WA_TEMPLATE_RESCATE_HIBERNADO: 'plenus_rescate_hibernado', WA_TEMPLATE_AUSENCIA: 'plenus_aviso_ausencia', ESTADO_AUSENTE: 'AUSENTE',
   AGRUPAR_SEGUNDOS: '8', RESCATE_DESDE: '', POSTBARIATRICO_ACTIVO: 'false',
+  RECORDATORIO_BREVE_ACTIVO: 'true', WA_TEMPLATE_RECORDATORIO_BREVE: 'plenus_recordatorio_breve', WA_TEMPLATE_RECORDATORIO_BREVE_VARIOS: 'plenus_recordatorio_breve_varios',
+  META_ACCESS_TOKEN: 't', WA_TEMPLATE_RECORDATORIO: 'plenus_recordatorio_turno', WA_TEMPLATE_RECORDATORIO_VARIOS: 'plenus_recordatorio_varios',
 };
 
 // Fecha "ahora" fija: un Date que devuelve siempre el instante indicado al construirse sin argumentos.
@@ -32,8 +34,9 @@ export function fechaFija(iso) {
  *  - db(method, path, opts) responde las llamadas a Supabase (sb y this.helpers.httpRequest a /rest/v1/).
  *  - nodos: { 'Nombre del nodo': json } para $('...').first().json; los nodos ⚙️ Config devuelven { __cfg }.
  *  - entrada: json de $input.first() (o array para $input.all()); query: parámetros de una herramienta.
+ *  - meta(o): respuesta simulada para las llamadas a graph.facebook.com.
  */
-export async function correr(nombreNodo, { db, nodos = {}, entrada = {}, query = {}, cfg = {}, ahora = null } = {}) {
+export async function correr(nombreNodo, { db, nodos = {}, entrada = {}, query = {}, cfg = {}, ahora = null, meta = null } = {}) {
   const code = nodo(nombreNodo).parameters.jsCode;
   const llamadas = [];
   const conf = { ...CFG, ...cfg };
@@ -53,7 +56,8 @@ export async function correr(nombreNodo, { db, nodos = {}, entrada = {}, query =
     httpRequest: async (o) => {
       if (String(o.url).includes('/rest/v1/')) return atender(o.method || 'GET', String(o.url).split('/rest/v1/')[1], { body: o.body });
       llamadas.push({ method: o.method || 'GET', ruta: o.url, body: o.body });
-      return { messages: [{ id: 'wamid.test' }], data: [] };
+      // meta(o): respuesta simulada de la API de Meta (plantillas aprobadas, envíos); por defecto, envío OK y sin plantillas.
+      return meta ? meta(o) : { messages: [{ id: 'wamid.test' }], data: [] };
     },
   };
   const DateFijo = ahora ? fechaFija(ahora) : Date;
