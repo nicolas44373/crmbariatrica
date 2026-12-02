@@ -85,13 +85,14 @@ export const CLASE_ESTADO_PROSPECTO: Record<string, string> = {
     'Descartado': 'bg-red-100 text-red-700',
 };
 
-export const DATOS_PROSPECTO: { key: keyof ProspectoBot; label: string }[] = [
+// opcional: se muestra pero no se exige para pre-reservar (el N° de afiliado lo completa la secretaría, Pedidos 1.5).
+export const DATOS_PROSPECTO: { key: keyof ProspectoBot; label: string; opcional?: boolean }[] = [
     { key: 'nombres', label: 'Nombre' },
     { key: 'apellido', label: 'Apellido' },
     { key: 'dni', label: 'DNI' },
     { key: 'fechaNacimiento', label: 'Nacimiento' },
     { key: 'obraSocial', label: 'Obra social' },
-    { key: 'nroAfiliado', label: 'N° afiliado' },
+    { key: 'nroAfiliado', label: 'N° afiliado', opcional: true },
 ];
 
 export function fmtFechaCorta(isoFecha: string | null): string {

@@ -1322,7 +1322,7 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
                         )}
 
                         {!idPacienteVista && prospecto && (() => {
-                            const faltan = DATOS_PROSPECTO.filter(d => !prospecto[d.key]);
+                            const faltan = DATOS_PROSPECTO.filter(d => !d.opcional && !prospecto[d.key]);
                             return (
                                 <div>
                                     <div className="flex items-center justify-between mb-1.5">
