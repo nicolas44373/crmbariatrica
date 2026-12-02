@@ -2,7 +2,7 @@ import React, { useState, useEffect, useContext, useCallback, useRef, useMemo } 
 import { PacienteFiliatorio, TurnoDiario, EstadoTurnoDia, UserRole, Turno, Profesional } from '../types';
 import { api } from '../services/mockApi';
 import { AuthContext } from '../App';
-import { ESTADO_TURNO_MAP, ETIQUETAS_FLUJO } from '../constants';
+import { ESTADO_TURNO_MAP, ETIQUETAS_FLUJO, infoEstadoTurno } from '../constants';
 import { format, isToday, isBefore, startOfDay } from 'date-fns';
 import { es } from 'date-fns/locale';
 import AgendarTurnoModal from './Agendarturnomodal';
@@ -132,7 +132,7 @@ export default function VistaDiariaProfesional({ onSelectPatient, date }: VistaD
     }, 800);
 
     const renderTurnoRow = (turno: TurnoDiario) => {
-        const estadoInfo = ESTADO_TURNO_MAP[turno.estado];
+        const estadoInfo = infoEstadoTurno(turno);
         
         const getActionButtons = () => {
             switch (turno.estado) {
@@ -320,17 +320,15 @@ export default function VistaDiariaProfesional({ onSelectPatient, date }: VistaD
             {turnoAReagendar && (
                 <AgendarTurnoModal
                     onClose={() => setTurnoAReagendar(null)}
-                    onSuccess={async () => {
+                    onSuccess={() => {
+                        // El modal reprograma: el anterior queda "Reprogramado" y el nuevo nace AGENDADO (D4.6).
                         setTurnoAReagendar(null);
-                        // Delete/cancel old appointment after rescheduling succeeds
-                        if (turnoAReagendar.idTurno) {
-                            await api.updateDetallesTurno(turnoAReagendar.idTurno, { estado: EstadoTurnoDia.CANCELADO }, user);
-                        }
                         fetchData();
                     }}
                     pacientePreseleccionado={turnoAReagendar.paciente}
                     profesionalPreseleccionado={allProfesionales.find(p => p.email === turnoAReagendar.profesionalEmail)}
                     creadoPorEmail={user.email}
+                    turnoAEditar={turnoAReagendar}
                 />
             )}
         </div>

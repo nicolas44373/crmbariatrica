@@ -190,14 +190,15 @@ export default function AgendarTurnoModal({
 
     try {
       if (turnoAEditar) {
-        await api.updateDetallesTurno(turnoAEditar.idTurno, {
+        // Cambio de día, hora o profesional: el anterior queda "Reprogramado" en el historial y el nuevo nace AGENDADO (D4.6).
+        await api.reprogramarTurno(turnoAEditar.idTurno, {
           fechaTurno: isoFechaTurno,
           profesionalEmail: profesionalEmail,
           especialidad: selectedProfesional.especialidad ?? 'Consulta',
           notaInterna: nota || undefined,
           esVideoconsulta,
           esSobreturno,
-        });
+        }, creadoPorEmail);
         onSuccess();
       } else {
         await api.createTurno({

@@ -224,6 +224,7 @@ function mapTurno(row: any): Turno {
     horaAtencion: row.hora_atencion ?? undefined,
     esVideoconsulta: row.es_videoconsulta ?? false,
     esSobreturno: row.es_sobreturno ?? false,
+    reprogramadoA: row.reprogramado_a ?? null,
   };
 }
 
@@ -1076,12 +1077,14 @@ async function createTurno(
   await validarTurnoContraBloqueos(turnoData.profesionalEmail, turnoData.fechaTurno);
 
   if (!turnoData.esSobreturno) {
+    // Un turno cancelado (o reprogramado) no ocupa el horario.
     const { data: existing } = await supabase
       .from('turnos')
       .select('id_turno')
       .eq('profesional_email', turnoData.profesionalEmail)
       .eq('fecha_turno', turnoData.fechaTurno)
       .eq('es_sobreturno', false)
+      .neq('estado', EstadoTurnoDia.CANCELADO)
       .limit(1);
     if (existing && existing.length > 0)
       throw new Error('El horario seleccionado ya no está disponible. Por favor, elija otro o marque como sobreturno.');
@@ -1101,6 +1104,58 @@ async function createTurno(
 
   if (error) handleSupabaseError(error);
   return mapTurno(data);
+}
+
+// Reprogramar (Pedidos 1.15, regla D4.6): si cambia el día, la hora o el profesional, el turno anterior queda en el
+// historial como "Reprogramado" (CANCELADO + reprogramado_a = turno nuevo, así libera su horario) y el nuevo nace AGENDADO.
+// Si solo cambian la nota o las marcas (virtual / sobreturno), se edita el mismo turno.
+type DatosReprogramacion = Pick<Turno, 'fechaTurno' | 'profesionalEmail' | 'especialidad' | 'notaInterna' | 'esVideoconsulta' | 'esSobreturno'>;
+async function reprogramarTurno(idTurno: string, nuevo: DatosReprogramacion, emailUsuario: string): Promise<Turno> {
+  const { data: viejo, error } = await supabase.from('turnos').select('*').eq('id_turno', idTurno).single();
+  if (error) handleSupabaseError(error);
+  const mismoHorario = new Date(nuevo.fechaTurno).getTime() === new Date(viejo.fecha_turno).getTime()
+    && nuevo.profesionalEmail === viejo.profesional_email;
+  const activo = [EstadoTurnoDia.AGENDADO, EstadoTurnoDia.CONFIRMADO, EstadoTurnoDia.PRE_RESERVA].includes(viejo.estado);
+  if (mismoHorario || !activo) return updateDetallesTurno(idTurno, nuevo);
+
+  await validarTurnoContraBloqueos(nuevo.profesionalEmail, nuevo.fechaTurno);
+  // 1) El anterior se cancela primero para liberar su horario (por si el nuevo es contiguo o el mismo día).
+  const { error: e1 } = await supabase.from('turnos').update({ estado: EstadoTurnoDia.CANCELADO }).eq('id_turno', idTurno);
+  if (e1) handleSupabaseError(e1);
+  const restaurar = () => supabase.from('turnos').update({ estado: viejo.estado }).eq('id_turno', idTurno);
+  try {
+    if (!nuevo.esSobreturno) {
+      const { data: ocupado } = await supabase.from('turnos').select('id_turno')
+        .eq('profesional_email', nuevo.profesionalEmail).eq('fecha_turno', nuevo.fechaTurno)
+        .eq('es_sobreturno', false).neq('estado', EstadoTurnoDia.CANCELADO).limit(1);
+      if (ocupado && ocupado.length > 0) throw new Error('El horario seleccionado ya no está disponible. Por favor, elija otro o marque como sobreturno.');
+    }
+    // 2) El nuevo nace AGENDADO, con los datos del anterior.
+    const { data: creado, error: e2 } = await supabase.from('turnos').insert({
+      id_paciente:       viejo.id_paciente,
+      id_contacto:       viejo.id_contacto ?? null,
+      fecha_turno:       nuevo.fechaTurno,
+      profesional_email: nuevo.profesionalEmail,
+      especialidad:      nuevo.especialidad ?? viejo.especialidad ?? null,
+      estado:            EstadoTurnoDia.AGENDADO,
+      creado_por_email:  emailUsuario,
+      nota_interna:      nuevo.notaInterna ?? viejo.nota_interna ?? null,
+      es_videoconsulta:  nuevo.esVideoconsulta ?? false,
+      es_sobreturno:     nuevo.esSobreturno ?? false,
+      duracion_min:      viejo.duracion_min ?? null,
+      es_primera_vez:    viejo.es_primera_vez ?? null,
+      origen:            viejo.origen ?? null,
+      motivo_consulta:   viejo.motivo_consulta ?? null,
+    }).select().single();
+    if (e2) throw new Error(e2.message);
+    // 3) Enlace: en el historial el anterior se ve como "Reprogramado".
+    const { error: e3 } = await supabase.from('turnos').update({ reprogramado_a: creado.id_turno }).eq('id_turno', idTurno);
+    if (e3) console.error('No se pudo enlazar el turno reprogramado:', e3.message);
+    return mapTurno(creado);
+  } catch (e: any) {
+    await restaurar();
+    throw e instanceof Error ? e : new Error(String(e));
+  }
 }
 
 async function updateDetallesTurno(
@@ -3068,6 +3123,7 @@ export const api = {
   getTurnosDiariosTodosProfesionales,
   createTurno,
   updateDetallesTurno,
+  reprogramarTurno,
   getDiasDisponiblesEnMes,
   getSlotsDisponibles,
   // Bloqueos de agenda

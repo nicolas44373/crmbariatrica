@@ -5,7 +5,7 @@ import { api } from '../services/mockApi';
 import type { DestinoChatWhatsApp } from '../services/supabaseApi';
 import { AuthContext } from '../App';
 import AgendarTurnoModal from './Agendarturnomodal';
-import { ETIQUETAS_FLUJO, normalizeString, CANALES_ORIGEN_LIST, ESTADOS_SEGUIMIENTO_LIST, ESTADO_TURNO_MAP } from '../constants';
+import { ETIQUETAS_FLUJO, normalizeString, CANALES_ORIGEN_LIST, ESTADOS_SEGUIMIENTO_LIST, ESTADO_TURNO_MAP, infoEstadoTurno } from '../constants';
 import { isAfter, subDays, isBefore, format, startOfMonth, endOfMonth, eachDayOfInterval, startOfWeek, endOfWeek, isSameDay, isToday, addMonths, subMonths, isSameMonth, getDay, startOfDay, addDays } from 'date-fns';
 import { es } from 'date-fns/locale';
 import NewPatientModal from './NewPatientModal';
@@ -48,8 +48,10 @@ const ESTADO_TURNO_BADGE_MAP: Partial<Record<EstadoTurnoDia, { text: string; col
     [EstadoTurnoDia.CANCELADO]:  { text: 'Cancelado',   color: 'bg-slate-100 text-slate-500' },
     [EstadoTurnoDia.AUSENTE]:    { text: 'Ausente',     color: 'bg-orange-100 text-orange-800' },
 };
-const EstadoTurnoBadge = ({ estado }: { estado: EstadoTurnoDia }) => {
-    const info = ESTADO_TURNO_BADGE_MAP[estado] ?? { text: estado, color: 'bg-slate-100 text-slate-700' };
+const EstadoTurnoBadge = ({ estado, reprogramado = false }: { estado: EstadoTurnoDia; reprogramado?: boolean }) => {
+    const info = estado === EstadoTurnoDia.CANCELADO && reprogramado
+        ? { text: 'Reprogramado', color: 'bg-violet-100 text-violet-800' }
+        : ESTADO_TURNO_BADGE_MAP[estado] ?? { text: estado, color: 'bg-slate-100 text-slate-700' };
     return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${info.color}`}>{info.text}</span>;
 };
 
@@ -73,7 +75,7 @@ const TurnoRow = ({ t }: { key?: React.Key; t: Turno }) => (
                 </p>
             ) : null}
         </div>
-        <EstadoTurnoBadge estado={t.estado} />
+        <EstadoTurnoBadge estado={t.estado} reprogramado={!!t.reprogramadoA} />
     </div>
 );
 
@@ -3832,7 +3834,7 @@ const TorreDeControl = ({ onSelectPatient }: { onSelectPatient: (patient: Pacien
                                 </div>
                                 <div className="p-2 space-y-2 flex-grow overflow-y-auto">
                                     {prof.turnos.length > 0 ? prof.turnos.map(turno => {
-                                        const estadoInfo = ESTADO_TURNO_MAP[turno.estado];
+                                        const estadoInfo = infoEstadoTurno(turno);
                                         return (
                                             <div key={turno.idTurno} className={`p-2.5 rounded-md shadow-sm border-l-4 ${estadoInfo.color} ${estadoInfo.colorFondo} space-y-2`}>
                                                 <div className="flex justify-between items-start">

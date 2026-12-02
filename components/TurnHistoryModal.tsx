@@ -29,8 +29,10 @@ const ESTADO_BADGE_MAP: Partial<Record<EstadoTurnoDia, { text: string; color: st
     [EstadoTurnoDia.AUSENTE]:    { text: 'Ausente',    color: 'bg-orange-100 text-orange-800' },
 };
 
-const EstadoTurnoBadge = ({ estado }: { estado: EstadoTurnoDia }) => {
-    const info = ESTADO_BADGE_MAP[estado] ?? { text: estado, color: 'bg-slate-100 text-slate-700' };
+const EstadoTurnoBadge = ({ estado, reprogramado = false }: { estado: EstadoTurnoDia; reprogramado?: boolean }) => {
+    const info = estado === EstadoTurnoDia.CANCELADO && reprogramado
+        ? { text: 'Reprogramado', color: 'bg-violet-100 text-violet-800' }
+        : ESTADO_BADGE_MAP[estado] ?? { text: estado, color: 'bg-slate-100 text-slate-700' };
     return (
         <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${info.color}`}>
             {info.text}
@@ -160,7 +162,7 @@ export const TurnHistoryModal = ({ onClose, contacto }: TurnHistoryModalProps) =
                 ) : null}
             </div>
             <div className="flex flex-col items-end gap-2 flex-shrink-0">
-                <EstadoTurnoBadge estado={t.estado} />
+                <EstadoTurnoBadge estado={t.estado} reprogramado={!!t.reprogramadoA} />
                 {t.estado !== EstadoTurnoDia.CANCELADO && t.estado !== EstadoTurnoDia.ATENDIDO && t.estado !== EstadoTurnoDia.AUSENTE && (
                     <div className="flex items-center gap-1.5">
                         <button

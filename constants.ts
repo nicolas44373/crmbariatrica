@@ -95,6 +95,11 @@ export const ESTADO_TURNO_MAP: Record<EstadoTurnoDia, { texto: string; color: st
     [EstadoTurnoDia.PRE_RESERVA]: { texto: 'Pre-reserva', color: 'border-emerald-500', colorFondo: 'bg-emerald-50', colorTexto: 'text-emerald-800' },
 };
 
+// Turno anterior a una reprogramación (CANCELADO + reprogramadoA): se muestra "Reprogramado" (Pedidos 1.15, D4.6).
+export const ESTADO_REPROGRAMADO_INFO = { texto: 'Reprogramado', color: 'border-violet-500', colorFondo: 'bg-violet-50', colorTexto: 'text-violet-800' };
+export const infoEstadoTurno = (t: { estado: EstadoTurnoDia; reprogramadoA?: string | null }) =>
+    t.estado === EstadoTurnoDia.CANCELADO && t.reprogramadoA ? ESTADO_REPROGRAMADO_INFO : ESTADO_TURNO_MAP[t.estado];
+
 export const COMORBILIDADES_PREDEFINIDAS: string[] = [
     "Hipertensión Arterial",
     "Diabetes Mellitus Tipo 2",

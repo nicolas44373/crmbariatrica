@@ -153,6 +153,32 @@ reemplazar('Preparar Recordatorios',
   '    textoRegistro = `Hola, ${nombre}. Mañana ${dia} a las ${hora} tenés tu consulta virtual con ${prof(lista[0])}. Ese horario está reservado especialmente para vos. La secretaría te va a escribir por acá antes de la consulta para coordinar la videollamada. ${PIE}`;\n' +
   '  } else if (lista.length === 1) {\n');
 
+// 8) Pedidos 1.15 / D4.6 (caso Milagros): al reprogramar, el turno anterior queda en el historial como reprogramado
+//    (CANCELADO + reprogramado_a = turno nuevo, así libera su horario en toda la agenda) y el nuevo nace AGENDADO.
+//    Requiere turnos.reprogramado_a (bot/v14_24/sql.sql).
+reemplazar('Herramienta: Reprogramar turno',
+  "  const r = await sb('PATCH', `turnos?id_turno=eq.${enc(t.id_turno)}&id_paciente=eq.${enc(id)}&estado=neq.CANCELADO`, {\n" +
+  "    body: { fecha_turno: `${nuevaFecha}T${nuevaHora}:00-03:00`, recordatorio_enviado_at: null, es_videoconsulta: virtual },\n" +
+  "    prefer: 'return=representation',\n" +
+  "  });\n" +
+  "  if (!r?.length) return 'No se pudo reprogramar el turno. Derivá a secretaría.';\n",
+  "  // El turno anterior se cancela (libera su horario) y queda enlazado al nuevo; el nuevo nace AGENDADO (D4.6).\n" +
+  "  const viejo = (await sb('GET', `turnos?id_turno=eq.${enc(t.id_turno)}&id_paciente=eq.${enc(id)}&select=*`))?.[0];\n" +
+  "  if (!viejo || viejo.estado === 'CANCELADO') return 'No se pudo reprogramar el turno. Derivá a secretaría.';\n" +
+  "  const r = await sb('PATCH', `turnos?id_turno=eq.${enc(t.id_turno)}&id_paciente=eq.${enc(id)}&estado=neq.CANCELADO`, { body: { estado: 'CANCELADO' }, prefer: 'return=representation' });\n" +
+  "  if (!r?.length) return 'No se pudo reprogramar el turno. Derivá a secretaría.';\n" +
+  "  const COPIAR = ['id_paciente', 'profesional_email', 'especialidad', 'nota_interna', 'es_sobreturno', 'duracion_min', 'es_primera_vez', 'origen', 'motivo_consulta', 'id_contacto'];\n" +
+  "  const datosNuevo = Object.fromEntries(COPIAR.filter((k) => viejo[k] !== undefined).map((k) => [k, viejo[k]]));\n" +
+  "  let nuevo = null;\n" +
+  "  try {\n" +
+  "    nuevo = (await sb('POST', 'turnos', { body: { ...datosNuevo, fecha_turno: `${nuevaFecha}T${nuevaHora}:00-03:00`, estado: 'AGENDADO', es_videoconsulta: virtual, creado_por_email: 'bot@plenus.ar' }, prefer: 'return=representation' }))?.[0];\n" +
+  "  } catch (e) { nuevo = null; }\n" +
+  "  if (!nuevo?.id_turno) {\n" +
+  "    try { await sb('PATCH', `turnos?id_turno=eq.${enc(t.id_turno)}`, { body: { estado: viejo.estado } }); } catch (e) { /* se informa abajo */ }\n" +
+  "    return 'No se pudo reprogramar el turno. Derivá a secretaría.';\n" +
+  "  }\n" +
+  "  try { await sb('PATCH', `turnos?id_turno=eq.${enc(t.id_turno)}`, { body: { reprogramado_a: nuevo.id_turno } }); } catch (e) { /* sin la columna: queda cancelado igual */ }\n");
+
 wf.name = (wf.name || '').replace(/v14[._]\d+/, 'v14.24');
 fs.writeFileSync(OUT, JSON.stringify(wf, null, 2));
 console.log('OK ->', OUT, '|', wf.name, '| configs:', configs.length);

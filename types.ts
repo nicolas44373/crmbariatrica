@@ -182,6 +182,8 @@ export interface Turno {
     esSobreturno?: boolean;
     metodoPago?: 'Efectivo' | 'Transferencia' | 'Tarjeta';
     tipoCobro?: 'Consulta Particular' | 'Copago Obra Social';
+    // Turno anterior a una reprogramación: queda CANCELADO y apunta al turno nuevo (se muestra "Reprogramado").
+    reprogramadoA?: string | null;
 }
 
 export interface TurnoConPaciente extends Turno {

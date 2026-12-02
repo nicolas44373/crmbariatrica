@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useContext } from 'react';
 import { PacienteFiliatorio, TurnoConPaciente, Profesional, EstadoTurnoDia, Turno } from '../types';
 import { api } from '../services/mockApi';
-import { ESTADO_TURNO_MAP } from '../constants';
+import { infoEstadoTurno } from '../constants';
 // FIX: Consolidated date-fns imports to use named imports from the main package to fix callable expression errors.
 import { format, endOfWeek, eachDayOfInterval, isSameDay, addWeeks, subWeeks, startOfWeek } from 'date-fns';
 // FIX: Changed 'es' import to a named import to fix locale type errors.
@@ -180,7 +180,7 @@ export default function AdminAgendaView({ onSelectPatient }: AdminAgendaViewProp
                             <div className="p-2 space-y-2 h-full overflow-y-auto">
                                 {turnosDelDia(day).length > 0 ? (
                                     turnosDelDia(day).map(turno => {
-                                        const estadoInfo = ESTADO_TURNO_MAP[turno.estado] || { texto: turno.estado, color: 'border-slate-500', colorFondo: 'bg-gray-100' };
+                                        const estadoInfo = infoEstadoTurno(turno) || { texto: turno.estado, color: 'border-slate-500', colorFondo: 'bg-gray-100' };
                                         return (
                                             <div key={turno.idTurno} className={`p-3 rounded-lg shadow-sm ${estadoInfo.colorFondo} border-l-4 ${estadoInfo.color}`}>
                                                 <div className="flex justify-between items-center">
