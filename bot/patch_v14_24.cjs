@@ -223,6 +223,14 @@ reemplazar('Preparar Envíos del Sistema',
   'Contanos y buscamos juntos cómo resolverlo.\\n\\nSi preferís que no te escribamos más, respondé BAJA.\\n\\nEl equipo de Plenus`,',
   'Contanos y buscamos juntos cómo resolverlo.\\n\\n[No quiero recibir más mensajes]\\n\\nEl equipo de Plenus`,');
 
+// 11) 4.3 / 1.15: en consultar_turnos_paciente, un turno pasado que se reprogramó figura "reprogramado" (no "cancelado").
+reemplazar('Tool: Consultar mis turnos',
+  '&order=fecha_turno.desc&limit=10&select=fecha_turno,profesional_email,especialidad,estado`),',
+  '&order=fecha_turno.desc&limit=10&select=*`),');
+reemplazar('Tool: Consultar mis turnos',
+  '      estado: ESTADO_PASADO[t.estado] || t.estado,',
+  "      estado: t.estado === 'CANCELADO' && t.reprogramado_a ? 'reprogramado' : (ESTADO_PASADO[t.estado] || t.estado),");
+
 wf.name = (wf.name || '').replace(/v14[._]\d+/, 'v14.24');
 fs.writeFileSync(OUT, JSON.stringify(wf, null, 2));
 console.log('OK ->', OUT, '|', wf.name, '| configs:', configs.length);
