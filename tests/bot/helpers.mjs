@@ -67,7 +67,7 @@ export async function correr(nombreNodo, { db, nodos = {}, entrada = {}, query =
 }
 
 export const v5Prompt = () => {
-  // Prompt vigente: v5.1 (= v5 + ajustes de modalidad de la primera consulta del 01/12/2026)
-  const v5 = fs.readFileSync(path.resolve('bot/Plenus_Prompt_Bot_v5_1.txt'), 'utf8');
+  // Prompt vigente: v5.2 (= v5 + modalidad: presencial por defecto, máx. 5 horarios; 02/12/2026)
+  const v5 = fs.readFileSync(path.resolve('bot/Plenus_Prompt_Bot_v5_2.txt'), 'utf8');
   return v5.slice(0, v5.indexOf('==============================\nNOTAS PARA NICOLÁS'));
 };

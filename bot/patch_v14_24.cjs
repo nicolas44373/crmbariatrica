@@ -179,6 +179,10 @@ reemplazar('Herramienta: Reprogramar turno',
   "  }\n" +
   "  try { await sb('PATCH', `turnos?id_turno=eq.${enc(t.id_turno)}`, { body: { reprogramado_a: nuevo.id_turno } }); } catch (e) { /* sin la columna: queda cancelado igual */ }\n");
 
+// 9) Pedidos 1.16: modalidad (el tilde "Virtual" suma la opción), máximo 5 horarios, paciente nuevo sin consultas →
+//    bloques de primera vez, prompt v5.2. Detalle en bot/v14_24/modalidad.cjs.
+require('./v14_24/modalidad.cjs')(wf);
+
 wf.name = (wf.name || '').replace(/v14[._]\d+/, 'v14.24');
 fs.writeFileSync(OUT, JSON.stringify(wf, null, 2));
 console.log('OK ->', OUT, '|', wf.name, '| configs:', configs.length);
