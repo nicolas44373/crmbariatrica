@@ -183,6 +183,46 @@ reemplazar('Herramienta: Reprogramar turno',
 //    bloques de primera vez, prompt v5.2. Detalle en bot/v14_24/modalidad.cjs.
 require('./v14_24/modalidad.cjs')(wf);
 
+// 10) Sección 3: plantillas con el texto del documento.
+//  a) Aviso de turno agendado: "Tu turno en Plenus quedó agendado: …" (presencial) y "Tu consulta virtual en Plenus quedó
+//     agendada: …" (virtual), en vez de "Te confirmamos…" (CONFIRMADO lo marca solo el paciente). Se usan cuando Meta las
+//     aprueba; mientras tanto, las anteriores. Mismas variables: {{1}} nombre, {{2}} profesional, {{3}} día, {{4}} hora (+{{5}}).
+//  b) Rescate frío e hibernado v2: el botón "No quiero recibir más mensajes" reemplaza "respondé BAJA" (el rescate sigue APAGADO).
+for (const n of wf.nodes.filter((x) => x.name.startsWith('⚙️ Config'))) {
+  let c = n.parameters.jsCode;
+  const anclaConf = "  WA_TEMPLATE_CONFIRMACION_VIRTUAL: v('WA_TEMPLATE_CONFIRMACION_VIRTUAL')";
+  if (!c.includes(anclaConf)) throw new Error(n.name + ' sin WA_TEMPLATE_CONFIRMACION_VIRTUAL');
+  c = c.replace(anclaConf, () =>
+    "  WA_TEMPLATE_AGENDADO: v('WA_TEMPLATE_AGENDADO') || 'plenus_turno_agendado',                         // 3: texto del documento (si Meta lo aprobó)\n" +
+    "  WA_TEMPLATE_AGENDADO_VIRTUAL: v('WA_TEMPLATE_AGENDADO_VIRTUAL') || 'plenus_turno_agendado_virtual',\n" + anclaConf);
+  c = c.replace("v('WA_TEMPLATE_RESCATE_FRIO')         || 'plenus_rescate_frio',", () => "v('WA_TEMPLATE_RESCATE_FRIO')         || 'plenus_rescate_frio_v2',");
+  c = c.replace("v('WA_TEMPLATE_RESCATE_HIBERNADO')    || 'plenus_rescate_hibernado',", () => "v('WA_TEMPLATE_RESCATE_HIBERNADO')    || 'plenus_rescate_hibernado_v2',");
+  n.parameters.jsCode = c;
+}
+reemplazar('Confirmar Turno',
+  'const plantilla = virtual ? CFG.WA_TEMPLATE_CONFIRMACION_VIRTUAL : CFG.WA_TEMPLATE_CONFIRMACION;\nconst textoRegistro = virtual\n',
+  "// Sección 3: \"quedó agendado\" (texto del documento) si Meta ya aprobó la plantilla nueva; si no, la anterior.\n" +
+  "let aprobadasConf = new Set();\n" +
+  "try {\n" +
+  "  const r = await H.httpRequest({ method: 'GET', url: `https://graph.facebook.com/v20.0/1758755278760396/message_templates?fields=name,status&limit=100`, headers: { Authorization: `Bearer ${CFG.META_ACCESS_TOKEN}` }, json: true });\n" +
+  "  aprobadasConf = new Set((r?.data || []).filter((x) => x.status === 'APPROVED').map((x) => x.name));\n" +
+  "} catch (e) { /* sin lista: plantilla anterior */ }\n" +
+  "const usarAgendado = aprobadasConf.has(virtual ? CFG.WA_TEMPLATE_AGENDADO_VIRTUAL : CFG.WA_TEMPLATE_AGENDADO);\n" +
+  "const plantilla = usarAgendado\n" +
+  "  ? (virtual ? CFG.WA_TEMPLATE_AGENDADO_VIRTUAL : CFG.WA_TEMPLATE_AGENDADO)\n" +
+  "  : (virtual ? CFG.WA_TEMPLATE_CONFIRMACION_VIRTUAL : CFG.WA_TEMPLATE_CONFIRMACION);\n" +
+  "const textoRegistro = usarAgendado\n" +
+  "  ? (virtual\n" +
+  "    ? `Hola, ${nombre}. Tu consulta virtual en Plenus quedó agendada: ${prof}, el ${dia} a las ${hora}. El día del turno, la secretaría se va a comunicar con vos por este medio para registrar tu consulta y, si corresponde, el pago. Después, ${prof} te llama por videollamada de WhatsApp. Si necesitás cambiarla, escribinos por acá.\\n\\nEl equipo de Plenus`\n" +
+  "    : `Hola, ${nombre}. Tu turno en Plenus quedó agendado: ${prof}, el ${dia} a las ${hora}, en Torre Vittalia, Santiago 157, Piso 9 \"F\". Para la consulta, traé tu DNI, la credencial de tu obra social y los estudios que tengas. Si necesitás cambiar el turno, escribinos por acá.\\n\\nEl equipo de Plenus`)\n" +
+  "  : virtual\n");
+reemplazar('Preparar Envíos del Sistema',
+  "lo resolvemos por acá.\\n\\nEl equipo de Plenus`,\n  hibernado:",
+  "lo resolvemos por acá.\\n\\n[No quiero recibir más mensajes]\\n\\nEl equipo de Plenus`,\n  hibernado:");
+reemplazar('Preparar Envíos del Sistema',
+  'Contanos y buscamos juntos cómo resolverlo.\\n\\nSi preferís que no te escribamos más, respondé BAJA.\\n\\nEl equipo de Plenus`,',
+  'Contanos y buscamos juntos cómo resolverlo.\\n\\n[No quiero recibir más mensajes]\\n\\nEl equipo de Plenus`,');
+
 wf.name = (wf.name || '').replace(/v14[._]\d+/, 'v14.24');
 fs.writeFileSync(OUT, JSON.stringify(wf, null, 2));
 console.log('OK ->', OUT, '|', wf.name, '| configs:', configs.length);
