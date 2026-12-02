@@ -567,6 +567,8 @@ export interface ResumenPacienteWhatsApp {
     dni: string;
     obraSocial: string;
     etiqueta: string;
+    ausentes: number;       // turnos AUSENTE del historial (Pedidos 2.8)
+    reprogramados: number;  // turnos que se reprogramaron (CANCELADO enlazado al nuevo)
     proximosTurnos: { idTurno: string; fechaTurno: string; profesionalEmail: string; estado: string; virtual: boolean; recordatorioEnviado: boolean }[];
 }
 

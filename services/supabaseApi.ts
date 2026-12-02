@@ -2731,12 +2731,15 @@ async function confirmarTurnoYAvisarWhatsApp(idTurno: string, emailSecretaria: s
 }
 
 async function getResumenPacienteWhatsApp(idPaciente: string): Promise<ResumenPacienteWhatsApp | null> {
-  const [{ data: p, error }, { data: turnos }] = await Promise.all([
+  const [{ data: p, error }, { data: turnos }, { data: historial }] = await Promise.all([
     supabase.from('pacientes').select('id_paciente,nombres,apellido,dni,obra_social,etiqueta_activa').eq('id_paciente', idPaciente).maybeSingle(),
     supabase.from('turnos').select('id_turno,fecha_turno,profesional_email,estado,es_videoconsulta,recordatorio_enviado_at')
       .eq('id_paciente', idPaciente).neq('estado', 'CANCELADO')
       .gte('fecha_turno', new Date().toISOString()).order('fecha_turno').limit(5),
+    // Antecedentes (Pedidos 2.8): ausentes y reprogramados del historial de turnos.
+    supabase.from('turnos').select('*').eq('id_paciente', idPaciente).in('estado', [EstadoTurnoDia.AUSENTE, EstadoTurnoDia.CANCELADO]),
   ]);
+  const hist = (historial ?? []) as any[];
   if (error) handleSupabaseError(error);
   if (!p) return null;
   return {
@@ -2746,6 +2749,8 @@ async function getResumenPacienteWhatsApp(idPaciente: string): Promise<ResumenPa
     dni: p.dni ?? '',
     obraSocial: p.obra_social ?? '',
     etiqueta: p.etiqueta_activa ?? '',
+    ausentes: hist.filter(t => t.estado === EstadoTurnoDia.AUSENTE).length,
+    reprogramados: hist.filter(t => t.estado === EstadoTurnoDia.CANCELADO && t.reprogramado_a).length,
     proximosTurnos: (turnos ?? []).map((t: any) => ({
       idTurno: String(t.id_turno),
       fechaTurno: t.fecha_turno,

@@ -1288,6 +1288,15 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
                                         {resumenPaciente.etiqueta && <span className="inline-block text-[10px] font-semibold bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">{resumenPaciente.etiqueta}</span>}
                                         <div className="pt-1.5">
                                             <p className="text-slate-400 mb-0.5">Próximos turnos</p>
+                                            {/* Antecedentes (Pedidos 2.8): solo informativo, qué hacer queda a criterio de la secretaria */}
+                                            {(resumenPaciente.ausentes > 0 || resumenPaciente.reprogramados > 0) && (
+                                                <p className="text-[11px] text-amber-800 mb-1">
+                                                    Antecedentes: {[
+                                                        resumenPaciente.ausentes > 0 && `${resumenPaciente.ausentes} ausente${resumenPaciente.ausentes > 1 ? 's' : ''}`,
+                                                        resumenPaciente.reprogramados > 0 && `${resumenPaciente.reprogramados} reprogramado${resumenPaciente.reprogramados > 1 ? 's' : ''}`,
+                                                    ].filter(Boolean).join(' · ')}
+                                                </p>
+                                            )}
                                             {resumenPaciente.proximosTurnos.length === 0 && <p className="text-slate-500">Sin turnos próximos.</p>}
                                             {resumenPaciente.proximosTurnos.map(t => (
                                                 <div key={t.idTurno} className="py-1 border-t border-slate-100 first:border-t-0">
