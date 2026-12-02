@@ -56,6 +56,42 @@ wf.connections[CFGN] = { main: [[{ node: BREVE, type: 'main', index: 0 }]] };
 // 3) La nota de "Sin confirmar" (cron de las 15 h, apagado) ya no describe lo vigente
 nodo('Nota sin confirmar').parameters.content = '## Turnos sin confirmar (15 hs) — APAGADO\nReemplazado por el recordatorio breve 2 h antes (Pedidos 1.1). La lista sigue en el CRM: WhatsApp → Sin confirmar.';
 
+// 4) Pedidos 1.3: los mensajes nunca completan el nombre con "paciente". Sin nombre en la ficha, no se envía la plantilla.
+const reemplazar = (nombre, viejo, nuevo) => {
+  const n = nodo(nombre);
+  const veces = n.parameters.jsCode.split(viejo).length - 1;
+  if (veces !== 1) throw new Error(`${nombre}: el ancla aparece ${veces} veces`);
+  n.parameters.jsCode = n.parameters.jsCode.replace(viejo, () => nuevo);
+};
+reemplazar('Preparar Recordatorios',
+  "  const nombre = primerNombre(p.nombres) || primerNombre(p.apellido) || 'paciente';\n",
+  "  const nombre = primerNombre(p.nombres) || primerNombre(p.apellido);\n" +
+  "  if (!nombre) { sinNombre.push(`${tel} (${lista.map((t) => horaAR(t.fecha_turno)).join(' y ')})`); continue; } // 1.3: nunca \"paciente\"\n");
+reemplazar('Preparar Recordatorios',
+  'const invalidos = [];\n',
+  'const invalidos = [];\nconst sinNombre = [];\n');
+reemplazar('Preparar Recordatorios',
+  '// Línea por la que la persona escribió por última vez',
+  "if (sinNombre.length) {\n" +
+  "  try {\n" +
+  "    await sb('POST', 'tareas', { body: { id_paciente: null, descripcion: `[Recordatorio NO enviado] ${sinNombre.length} paciente(s) con turno mañana no tienen nombre en la ficha: ${sinNombre.join('; ')}. Completar el nombre y avisarles por teléfono.`.slice(0, 900), fecha_vencimiento: hoyAR(), estado: 'Pendiente', creado_por_email: 'bot@plenus.ar' } });\n" +
+  "  } catch (e) { /* no crítico */ }\n" +
+  "}\n" +
+  '// Línea por la que la persona escribió por última vez');
+reemplazar('Confirmar Turno',
+  "const nombre = primerNombre(nombres) || 'paciente';\n",
+  "const nombre = primerNombre(nombres);\n" +
+  "if (!nombre) throw new Error('La ficha del paciente no tiene nombre: completalo y volvé a avisar el turno.'); // 1.3: nunca \"paciente\"\n");
+reemplazar('Preparar Envíos del Sistema',
+  "    const nombre = primerNombre(nombres) || 'paciente';\n",
+  "    const nombre = primerNombre(nombres);\n" +
+  "    if (!nombre) { resumen.notas.push(`ausencia ${t.id_turno}: sin nombre en la ficha`); continue; } // 1.3: nunca \"paciente\"\n");
+
+// 5) Pedidos 1.13: plantilla sin variables (mensaje de inicio sin nombre) → no se manda el componente body vacío.
+reemplazar('Armar Mensaje',
+  "{ type: 'body', parameters: (b.parametros || []).map((t) => ({ type: 'text', text: String(t) })) }] } };",
+  "...((b.parametros || []).length ? [{ type: 'body', parameters: b.parametros.map((t) => ({ type: 'text', text: String(t) })) }] : [])] } };");
+
 wf.name = (wf.name || '').replace(/v14[._]\d+/, 'v14.24');
 fs.writeFileSync(OUT, JSON.stringify(wf, null, 2));
 console.log('OK ->', OUT, '|', wf.name, '| configs:', configs.length);

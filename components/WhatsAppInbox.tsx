@@ -725,7 +725,8 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
     const enviarIndicaciones = async (pdf: File | undefined) => {
         if (!seleccionada || !pdf || enviandoIndicaciones) return;
         if (pdf.type !== 'application/pdf') { setError('Las indicaciones se envían en PDF.'); return; }
-        const nombre = nombreParaPlantilla || 'paciente';
+        const nombre = nombreParaPlantilla;
+        if (!nombre) { setError('La ficha no tiene nombre: completalo antes de enviar las indicaciones.'); if (inputIndicacionesRef.current) inputIndicacionesRef.current.value = ''; return; }
         if (!window.confirm(`Se le envía "${pdf.name}" con este mensaje (plantilla aprobada por WhatsApp):\n\n${textoPlantillaIndicaciones(nombre)}\n\n¿Enviar?`)) return;
         setEnviandoIndicaciones(true);
         setError(null);
@@ -742,7 +743,7 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
     };
     const enviarInicio = async () => {
         if (!seleccionada || enviandoInicio) return;
-        const nombre = nombreParaPlantilla || 'paciente';
+        const nombre = nombreParaPlantilla; // sin nombre en la ficha: versión "Hola." (1.13)
         if (!window.confirm(`Se le envía este mensaje (plantilla aprobada por WhatsApp):\n\n${textoPlantillaInicio(nombre)}\n\nCuando responda, vas a poder escribirle libremente durante 24 h. ¿Enviar?`)) return;
         setEnviandoInicio(true);
         setError(null);

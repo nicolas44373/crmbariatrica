@@ -2344,10 +2344,17 @@ async function enviarMensajeWhatsApp(
 
 // ─── Iniciar chat con un paciente ────────────────────────────────────────────
 
-// Plantilla aprobada en Meta para escribirle primero a un paciente (fuera de la ventana de 24 h). {{1}} = nombre.
-export const PLANTILLA_INICIO_CHAT = 'plenus_inicio_secretaria';
-export const textoPlantillaInicio = (nombre: string) =>
+// Mensaje de inicio (fuera de la ventana de 24 h), Pedidos 1.13: dos versiones según haya nombre en la ficha.
+// Nunca se completa con "paciente" ni con el nombre del perfil de WhatsApp (1.3).
+export const PLANTILLA_INICIO_CHAT = 'plenus_inicio_consulta';                       // {{1}} = nombre
+export const PLANTILLA_INICIO_CHAT_SIN_NOMBRE = 'plenus_inicio_consulta_sin_nombre'; // sin variables
+const PLANTILLA_INICIO_CHAT_ANTERIOR = 'plenus_inicio_secretaria';                   // solo mientras Meta no apruebe la nueva
+export const textoPlantillaInicio = (nombre: string) => (nombre.trim()
+  ? `Hola, ${nombre.trim()}. Te escribimos desde Plenus para retomar tu consulta. Respondé este mensaje y seguimos por acá.\n\nEl equipo de Plenus`
+  : 'Hola. Te escribimos desde Plenus para retomar tu consulta. Respondé este mensaje y seguimos por acá.\n\nEl equipo de Plenus');
+const textoPlantillaInicioAnterior = (nombre: string) =>
   `Hola, ${nombre}. Te escribimos desde la secretaría de Plenus por tu atención en el centro. Respondé este mensaje para continuar la conversación.\n\nEl equipo de Plenus`;
+const plantillaSinAprobar = (msg: string) => /132001|does not exist in the translation/i.test(msg);
 
 // Envío de indicaciones (Pedidos 19/11, sección 3): plantilla aprobada con un PDF en el encabezado. La usa la secretaría a mano.
 export const PLANTILLA_INDICACIONES = 'plenus_envio_indicaciones';
@@ -2355,7 +2362,9 @@ export const textoPlantillaIndicaciones = (nombre: string) =>
   `Hola, ${nombre}, te enviamos las indicaciones del equipo de Plenus para esta etapa 👇 Guardalas para tenerlas siempre a mano. Si tenés alguna duda, respondé este mensaje.\n\nEl equipo de Plenus`;
 
 async function enviarIndicacionesPdfWhatsApp(telefono: string, nombre: string, emailSecretaria: string, pdf: File): Promise<void> {
-  const nombreSeguro = nombre.trim() || 'paciente';
+  const nombreSeguro = nombre.trim();
+  // La plantilla lleva el nombre y nunca se completa con "paciente" (Pedidos 1.3)
+  if (!nombreSeguro) throw new Error('La ficha no tiene nombre: completalo antes de enviar las indicaciones.');
   const path = `${telefono}/${Date.now()}_${pdf.name.replace(/[^\w.\-]+/g, '_')}`;
   const { error: upErr } = await supabase.storage.from(WHATSAPP_MEDIA_BUCKET).upload(path, pdf, { contentType: 'application/pdf' });
   if (upErr) throw new Error(`No se pudo subir el PDF: ${upErr.message}`);
@@ -2551,21 +2560,25 @@ async function vincularConversacionWhatsAppPaciente(telefono: string, idPaciente
 
 // Primer mensaje a un paciente fuera de la ventana de 24 h: va por plantilla aprobada (n8n la envía y la registra).
 async function enviarPlantillaInicioWhatsApp(telefono: string, nombre: string, emailSecretaria: string): Promise<void> {
-  const nombreSeguro = nombre.trim() || 'paciente';
+  const n = nombre.trim();
+  const enviar = (plantilla: string, parametros: string[], texto: string) =>
+    postN8n(N8N_WHATSAPP_SEND_URL, { telefono, tipo: 'plantilla', plantilla, parametros, texto, email_secretaria: emailSecretaria });
   try {
-    await postN8n(N8N_WHATSAPP_SEND_URL, {
-      telefono,
-      tipo: 'plantilla',
-      plantilla: PLANTILLA_INICIO_CHAT,
-      parametros: [nombreSeguro],
-      texto: textoPlantillaInicio(nombreSeguro),
-      email_secretaria: emailSecretaria,
-    });
+    await (n
+      ? enviar(PLANTILLA_INICIO_CHAT, [n], textoPlantillaInicio(n))
+      : enviar(PLANTILLA_INICIO_CHAT_SIN_NOMBRE, [], textoPlantillaInicio('')));
   } catch (e: any) {
     const msg = String(e?.message ?? '');
     // 132001: la plantilla todavía no está aprobada por Meta (o no existe en es_AR)
-    if (/132001|does not exist in the translation/i.test(msg)) {
-      throw new Error('El mensaje de inicio todavía no está aprobado por WhatsApp. Cuando Meta lo apruebe vas a poder usarlo; mientras tanto, comunicate por teléfono.');
+    if (plantillaSinAprobar(msg)) {
+      // Mientras Meta aprueba la nueva, con nombre se usa la anterior (ya aprobada). Sin nombre no hay alternativa.
+      if (n) {
+        try { await enviar(PLANTILLA_INICIO_CHAT_ANTERIOR, [n], textoPlantillaInicioAnterior(n)); return; }
+        catch (e2: any) { if (!plantillaSinAprobar(String(e2?.message ?? ''))) throw new Error(`No se pudo enviar el mensaje de inicio: ${e2?.message ?? ''}`); }
+      }
+      throw new Error(n
+        ? 'El mensaje de inicio todavía no está aprobado por WhatsApp. Cuando Meta lo apruebe vas a poder usarlo; mientras tanto, comunicate por teléfono.'
+        : 'El mensaje de inicio sin nombre todavía no está aprobado por WhatsApp. Si sabés el nombre, cargalo en la ficha; si no, comunicate por teléfono.');
     }
     throw new Error(`No se pudo enviar el mensaje de inicio: ${msg}`);
   }
