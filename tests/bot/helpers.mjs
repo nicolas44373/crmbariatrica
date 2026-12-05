@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const BOT_JSON = process.env.BOT_JSON || 'C:/Users/nicol/Downloads/Bot_Plenus_WhatsApp_v14_25.json';
+export const BOT_JSON = process.env.BOT_JSON || 'C:/Users/nicol/Downloads/Bot_Plenus_WhatsApp_v14_26.json';
 export const wf = JSON.parse(fs.readFileSync(BOT_JSON, 'utf8'));
 export const nodo = (nombre) => {
   const n = wf.nodes.find((x) => x.name === nombre);
@@ -69,7 +69,7 @@ export async function correr(nombreNodo, { db, nodos = {}, entrada = {}, query =
 }
 
 export const v5Prompt = () => {
-  // Prompt vigente: v5.2 (= v5 + modalidad: presencial por defecto, máx. 5 horarios; 02/12/2026)
-  const v5 = fs.readFileSync(path.resolve('bot/Plenus_Prompt_Bot_v5_2.txt'), 'utf8');
+  // Prompt vigente: v5.3 (= v5.2 + cambios 1 a 6 del borrador del v6; 05/12/2026)
+  const v5 = fs.readFileSync(path.resolve('bot/Plenus_Prompt_Bot_v5_3.txt'), 'utf8');
   return v5.slice(0, v5.indexOf('==============================\nNOTAS PARA NICOLÁS'));
 };

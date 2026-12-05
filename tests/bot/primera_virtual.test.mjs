@@ -39,7 +39,7 @@ test('1.16: primera consulta → como máximo 5 horarios, todos PRESENCIALES, si
   assert.match(s, /martes 08\/12\/2026 \(2026-12-08\): 17:40/);
   assert.doesNotMatch(s, /\(virtual\)/);
   assert.match(s, /Son consultas PRESENCIALES/);
-  assert.match(s, /No menciones la consulta virtual salvo que la persona la pida/);
+  assert.match(s, /No aclares la modalidad; nombrá la consulta virtual solo si la persona la pide o cuenta que vive lejos/);
 });
 
 test('1.16: los 5 horarios se reparten entre los primeros días con cupo', async () => {
@@ -103,11 +103,12 @@ test('1.16: pedir virtual en un horario que no la admite (jueves) → no agenda 
   assert.match(String(salida), /no admite consulta virtual/);
 });
 
-test('1.16: prompt v5.2 cargado (presencial por defecto, máximo 5, preguntar para qué es)', () => {
+test('1.16 / v6 cambio 6: prompt con modalidad sin aclarar, máximo 5 y preguntar para qué es', () => {
   const p = v5Prompt();
-  assert.match(p, /Ajuste del 02\/12\/2026 \(v5\.2\)/);
-  assert.match(p, /Ofrecé los horarios como presenciales y como máximo 5\. No menciones la consulta virtual salvo que la persona la pida/);
-  assert.match(p, /no queda claro para qué es \(con qué profesional o por qué motivo\), preguntáselo antes de buscar horarios/);
+  assert.ok(p.includes('Ajuste del 05/12/2026 (v5.3)'));
+  assert.match(p, /Ofrecé los horarios sin aclarar la modalidad: se entiende que son presenciales/);
+  assert.match(p, /Ofrecé como máximo 5 horarios, repartidos en 2 o 3 días distintos/);
+  assert.match(p, /Si un paciente pide un turno sin decir con quién ni para qué, preguntale para qué es la consulta/);
   assert.doesNotMatch(p, /las virtuales se ofrecen siempre junto con las presenciales/);
   assert.doesNotMatch(p, /marca los virtuales con "\(virtual\)"/);
 });
