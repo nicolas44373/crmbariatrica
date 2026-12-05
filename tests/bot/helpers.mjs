@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const BOT_JSON = process.env.BOT_JSON || 'C:/Users/nicol/Downloads/Bot_Plenus_WhatsApp_v14_24.json';
+export const BOT_JSON = process.env.BOT_JSON || 'C:/Users/nicol/Downloads/Bot_Plenus_WhatsApp_v14_25.json';
 export const wf = JSON.parse(fs.readFileSync(BOT_JSON, 'utf8'));
 export const nodo = (nombre) => {
   const n = wf.nodes.find((x) => x.name === nombre);
