@@ -2316,13 +2316,50 @@ function tipoDesdeMime(mime: string): WhatsAppTipoMensaje {
   return 'documento';
 }
 
+// Solo las columnas que usa la bandeja (sin los textos largos de los mensajes automáticos) y TODAS las filas
+// (antes '*' bajaba ~1 MB cada 5 s y cortaba en 1000 conversaciones).
+const COLS_CONVERSACION_WA = 'telefono,id_paciente,nombre_contacto,ultimo_mensaje,ultimo_mensaje_fecha,modo,estado,atendido_por_email,derivado,derivado_motivo,ultima_lectura,asignado_a_email,canal,tipo_contacto,id_contacto,intentos_verificacion,intentos_agenda,ultimo_mensaje_sistema_at,ultimo_mensaje_paciente_at,linea';
+// Si la base tiene la columna actualizado_at (sql/whatsapp_bandeja_rapida.sql), la bandeja puede pedir solo lo que cambió.
+let conversacionesIncrementales: boolean | null = null;
+const maxActualizado = (filas: any[]): string | null =>
+  filas.reduce<string | null>((m, r) => (r.actualizado_at && (!m || r.actualizado_at > m) ? r.actualizado_at : m), null);
+
 async function getWhatsAppConversaciones(): Promise<WhatsAppConversacion[]> {
+  return (await getWhatsAppConversacionesCompletas()).convs;
+}
+
+// Carga completa. `hasta` = marca para pedir después solo los cambios (null si la base no lo permite todavía).
+async function getWhatsAppConversacionesCompletas(): Promise<{ convs: WhatsAppConversacion[]; hasta: string | null }> {
+  const consulta = (cols: string) => fetchAll<any>(supabase
+    .from('whatsapp_conversaciones')
+    .select(cols)
+    .order('ultimo_mensaje_fecha', { ascending: false, nullsFirst: false })
+    .order('telefono'));
+  if (conversacionesIncrementales !== false) {
+    try {
+      const filas = await consulta(`${COLS_CONVERSACION_WA},actualizado_at`);
+      conversacionesIncrementales = true;
+      return { convs: filas.map(mapWhatsAppConversacion), hasta: maxActualizado(filas) };
+    } catch (e: any) {
+      if (e?.code !== '42703' && !/actualizado_at/.test(String(e?.message ?? ''))) handleSupabaseError(e);
+      conversacionesIncrementales = false; // columna todavía no creada: carga completa como antes
+    }
+  }
+  const filas = await consulta(COLS_CONVERSACION_WA);
+  return { convs: filas.map(mapWhatsAppConversacion), hasta: null };
+}
+
+// Solo las conversaciones que cambiaron después de `desde` (con 2 s de margen por relojes).
+async function getWhatsAppConversacionesCambiadas(desde: string): Promise<{ convs: WhatsAppConversacion[]; hasta: string }> {
+  const margen = new Date(new Date(desde).getTime() - 2000).toISOString();
   const { data, error } = await supabase
     .from('whatsapp_conversaciones')
-    .select('*')
-    .order('ultimo_mensaje_fecha', { ascending: false, nullsFirst: false });
+    .select(`${COLS_CONVERSACION_WA},actualizado_at`)
+    .gt('actualizado_at', margen)
+    .limit(1000);
   if (error) handleSupabaseError(error);
-  return (data ?? []).map(mapWhatsAppConversacion);
+  const filas = data ?? [];
+  return { convs: filas.map(mapWhatsAppConversacion), hasta: maxActualizado(filas) ?? desde };
 }
 
 // Conversaciones derivadas a secretaría que todavía no fueron marcadas como atendidas.
@@ -2330,7 +2367,7 @@ async function getWhatsAppConversaciones(): Promise<WhatsAppConversacion[]> {
 async function getWhatsAppPendientes(): Promise<WhatsAppConversacion[]> {
   const { data, error } = await supabase
     .from('whatsapp_conversaciones')
-    .select('*')
+    .select(COLS_CONVERSACION_WA)
     .eq('derivado', true)
     .neq('estado', 'atendida')
     .order('ultimo_mensaje_fecha', { ascending: false, nullsFirst: false });
@@ -3182,6 +3219,8 @@ export const api = {
   uploadEstudioFile,
   // WhatsApp Inbox
   getWhatsAppConversaciones,
+  getWhatsAppConversacionesCompletas,
+  getWhatsAppConversacionesCambiadas,
   getWhatsAppPendientes,
   getWhatsAppMensajes,
   enviarMensajeWhatsApp,

@@ -62,6 +62,7 @@ export default function App() {
   const [pendientesWhatsApp, setPendientesWhatsApp] = useState<WhatsAppConversacion[]>([]);
   const seenDerivadosRef = useRef<Set<string>>(new Set());
   const firstWhatsAppPollRef = useRef(true);
+  const firmaPendientesRef = useRef('');
   const notifPedidaRef = useRef(false);
 
   // Al cargar la app, verificar si hay sesión activa en Supabase
@@ -115,7 +116,12 @@ export default function App() {
         }
         firstWhatsAppPollRef.current = false;
         seenDerivadosRef.current = new Set(pendientes.map(c => c.telefono));
-        setPendientesWhatsApp(pendientes);
+        // Solo se actualiza si cambió algo: si no, cada consulta redibujaba toda la app (incluida la bandeja).
+        const firma = pendientes.map(c => `${c.telefono}|${c.ultimoMensajeFecha ?? ''}`).join(',');
+        if (firma !== firmaPendientesRef.current) {
+          firmaPendientesRef.current = firma;
+          setPendientesWhatsApp(pendientes);
+        }
       } catch {
         // Si falla el polling (sin conexión, etc.), no interrumpimos el resto de la app.
       }

@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, memo, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { AuthContext } from '../App';
 import { api, textoPlantillaInicio, textoPlantillaIndicaciones, WHATSAPP_LINEAS, WHATSAPP_LINEA_2 } from '../services/supabaseApi';
 import { MessageTemplate, PacienteChat, PreReserva, Profesional, ProspectoBot, ResumenPacienteWhatsApp, TurnoSinConfirmar, VinculoWhatsApp, WhatsAppConversacion, WhatsAppMensaje } from '../types';
@@ -8,7 +8,9 @@ import {
 } from './WhatsAppBotPanels';
 import NewPatientModal from './NewPatientModal';
 
-const POLL_MS = 5000;
+const POLL_MS = 3000;            // cambios de la lista y del chat abierto (se piden solo los cambios)
+const POLL_COMPLETO_MS = 300000; // recarga completa de la lista cada 5 min (por las dudas)
+const LOTE_LISTA = 80;           // conversaciones que se dibujan de a tanda (las demás al bajar)
 const POLL_PRERESERVAS_MS = 20000;
 type Vista = 'chats' | 'prereservas' | 'sinconfirmar' | 'bot';
 const VENTANA_MS = 24 * 60 * 60 * 1000;
@@ -234,6 +236,84 @@ function aplicaFiltro(c: WhatsAppConversacion, f: Filtro, email: string): boolea
 }
 
 // ─── Subcomponentes ─────────────────────────────────────────────────────────
+// Caja de texto con su propio estado: cada tecla redibuja solo esta caja, no la lista de chats ni los mensajes.
+type CajaTextoHandle = { insertar: (texto: string) => void; foco: () => void };
+type CajaTextoProps = {
+    deshabilitado: boolean;
+    conArchivo: boolean;
+    enviando: boolean;
+    placeholder: string;
+    onEnviar: (texto: string) => Promise<boolean>;
+    onArchivoPegado: (f: File) => void;
+    onBarra: () => void;
+};
+const CajaTexto = memo(forwardRef<CajaTextoHandle, CajaTextoProps>(function CajaTexto(
+    { deshabilitado, conArchivo, enviando, placeholder, onEnviar, onArchivoPegado, onBarra }, ref) {
+    const [texto, setTexto] = useState('');
+    const taRef = useRef<HTMLTextAreaElement>(null);
+    useImperativeHandle(ref, () => ({
+        insertar: (t: string) => {
+            setTexto(prev => (prev.trim() === '/' || !prev.trim()) ? t : `${prev}\n${t}`);
+            taRef.current?.focus();
+        },
+        foco: () => taRef.current?.focus(),
+    }), []);
+    // Crece con el contenido.
+    useEffect(() => {
+        const ta = taRef.current;
+        if (!ta) return;
+        ta.style.height = 'auto';
+        ta.style.height = `${Math.min(ta.scrollHeight, 160)}px`;
+    }, [texto]);
+    const puedeEnviar = (!!texto.trim() || conArchivo) && !enviando && !deshabilitado;
+    const enviar = async () => {
+        if (!puedeEnviar) return;
+        if (await onEnviar(texto.trim())) setTexto('');
+        taRef.current?.focus();
+    };
+    return (
+        <>
+            <textarea
+                ref={taRef}
+                value={texto}
+                disabled={deshabilitado}
+                onChange={e => {
+                    const v = e.target.value;
+                    setTexto(v);
+                    if (v === '/') onBarra();
+                }}
+                onPaste={e => {
+                    const f = Array.from(e.clipboardData.files)[0];
+                    if (f) { e.preventDefault(); onArchivoPegado(f); }
+                }}
+                onKeyDown={e => {
+                    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); enviar(); }
+                }}
+                rows={1}
+                placeholder={placeholder}
+                className="flex-grow resize-none rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-[15px] focus:ring-2 focus:ring-sky-500 focus:border-sky-500 disabled:bg-slate-100"
+            />
+            <button
+                onClick={enviar}
+                disabled={!puedeEnviar}
+                className="flex-shrink-0 w-11 h-11 rounded-full bg-emerald-500 text-white flex items-center justify-center hover:bg-emerald-600 disabled:bg-slate-300 transition-colors"
+                title="Enviar (Enter)"
+            >
+                {enviando
+                    ? <span className="w-5 h-5 border-2 border-white/60 border-t-white rounded-full animate-spin" />
+                    : <SendIcon />}
+            </button>
+        </>
+    );
+}));
+
+// Función con identidad fija que siempre llama a la versión más nueva (para no romper el memo de la caja de texto).
+function useEstable<A extends any[], R>(fn: (...args: A) => R): (...args: A) => R {
+    const ref = useRef(fn);
+    ref.current = fn;
+    return useCallback((...args: A) => ref.current(...args), []);
+}
+
 function Avatar({ c, nombre, size = 'w-11 h-11 text-sm' }: { c: WhatsAppConversacion; nombre: string; size?: string }) {
     return (
         <div className={`relative flex-shrink-0 ${size} rounded-full ${colorAvatar(c.telefono)} text-white font-semibold flex items-center justify-center`}>
@@ -308,7 +388,7 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
     const [exportando, setExportando] = useState(false);
     const [mensajes, setMensajes] = useState<WhatsAppMensaje[]>([]);
     const [cargandoMensajes, setCargandoMensajes] = useState(false);
-    const [borrador, setBorrador] = useState('');
+    const [limiteLista, setLimiteLista] = useState(LOTE_LISTA);
     const [archivo, setArchivo] = useState<File | null>(null);
     const [busqueda, setBusqueda] = useState('');
     const [filtro, setFiltro] = useState<Filtro>('todas');
@@ -338,12 +418,37 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
     const pegadoAbajoRef = useRef(true);
     const cantMensajesRef = useRef(0);
     const inputArchivoRef = useRef<HTMLInputElement>(null);
-    const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const cajaRef = useRef<CajaTextoHandle>(null);
     const busquedaRef = useRef<HTMLInputElement>(null);
 
-    const cargarConversaciones = async () => {
+    const hastaConvRef = useRef<string | null>(null);   // marca para pedir solo lo que cambió
+    const firmaConvRef = useRef('');                    // para no redibujar si nada cambió
+    const ordenarConvs = (xs: WhatsAppConversacion[]) => [...xs].sort((a, b) => {
+        const fa = a.ultimoMensajeFecha ?? '', fb = b.ultimoMensajeFecha ?? '';
+        if (fa !== fb) return fa < fb ? 1 : -1;
+        return a.telefono < b.telefono ? -1 : a.telefono > b.telefono ? 1 : 0;
+    });
+    const cargarConversaciones = async (completa = false) => {
         try {
-            setConversaciones(await api.getWhatsAppConversaciones());
+            if (!completa && hastaConvRef.current) {
+                const { convs, hasta } = await api.getWhatsAppConversacionesCambiadas(hastaConvRef.current);
+                hastaConvRef.current = hasta;
+                if (!convs.length) return;
+                setConversaciones(prev => {
+                    const porTel = new Map(prev.map(c => [c.telefono, c]));
+                    let cambio = false;
+                    for (const c of convs) {
+                        const ant = porTel.get(c.telefono);
+                        if (!ant || JSON.stringify(ant) !== JSON.stringify(c)) { porTel.set(c.telefono, c); cambio = true; }
+                    }
+                    return cambio ? ordenarConvs([...porTel.values()]) : prev;
+                });
+                return;
+            }
+            const { convs, hasta } = await api.getWhatsAppConversacionesCompletas();
+            hastaConvRef.current = hasta;
+            const firma = JSON.stringify(convs);
+            if (firma !== firmaConvRef.current) { firmaConvRef.current = firma; setConversaciones(convs); }
         } catch (e: any) {
             setError(e?.message ?? 'Error al cargar conversaciones.');
         } finally {
@@ -351,11 +456,16 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
         }
     };
 
+    const firmaMsgRef = useRef('');
     const cargarMensajes = async (telefono: string) => {
         try {
             const data = await api.getWhatsAppMensajes(telefono);
-            // Evita que una respuesta de la conversación anterior pise la actual.
-            if (seleccionadaRef.current === telefono) setMensajes(data);
+            // Evita que una respuesta de la conversación anterior pise la actual, y no redibuja si no cambió nada.
+            if (seleccionadaRef.current !== telefono) return;
+            const firma = JSON.stringify(data);
+            if (firma === firmaMsgRef.current) return;
+            firmaMsgRef.current = firma;
+            setMensajes(data);
         } catch (e: any) {
             setError(e?.message ?? 'Error al cargar los mensajes.');
         }
@@ -369,11 +479,15 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
         cargarConversaciones();
         cargarPreReservas();
         cargarSinConfirmar();
-        const id = setInterval(cargarConversaciones, POLL_MS);
+        const id = setInterval(() => { if (!document.hidden) cargarConversaciones(); }, POLL_MS);
+        const idCompleto = setInterval(() => { if (!document.hidden) cargarConversaciones(true); }, POLL_COMPLETO_MS);
+        // Al volver a la pestaña, se pone al día enseguida.
+        const alVolver = () => { if (!document.hidden) { cargarConversaciones(); if (seleccionadaRef.current) cargarMensajes(seleccionadaRef.current); } };
+        document.addEventListener('visibilitychange', alVolver);
         const idPr = setInterval(() => { cargarPreReservas(); cargarSinConfirmar(); }, POLL_PRERESERVAS_MS);
         cargarEquipo();
         api.getMessageTemplates().then(setPlantillas).catch(() => {});
-        return () => { clearInterval(id); clearInterval(idPr); };
+        return () => { clearInterval(id); clearInterval(idCompleto); clearInterval(idPr); document.removeEventListener('visibilitychange', alVolver); };
     }, []);
 
     // Nombres de ficha / prospecto de los chats de la lista. Se piden en lote solo los que faltan,
@@ -419,11 +533,12 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
         setCargandoMensajes(true);
         pegadoAbajoRef.current = true;
         cantMensajesRef.current = 0;
+        firmaMsgRef.current = '';
         api.getWhatsAppMensajes(seleccionada)
-            .then(data => { if (!cancelado) setMensajes(data); })
+            .then(data => { if (!cancelado) { firmaMsgRef.current = JSON.stringify(data); setMensajes(data); } })
             .catch(e => setError(e?.message ?? 'Error al cargar los mensajes.'))
             .finally(() => { if (!cancelado) setCargandoMensajes(false); });
-        const id = setInterval(() => cargarMensajes(seleccionada), POLL_MS);
+        const id = setInterval(() => { if (!document.hidden) cargarMensajes(seleccionada); }, POLL_MS);
         return () => { cancelado = true; clearInterval(id); };
     }, [seleccionada]);
 
@@ -455,20 +570,12 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
         return () => window.removeEventListener('keydown', onKey);
     }, [lightbox, verPlantillas]);
 
-    // Textarea que crece con el contenido.
-    useEffect(() => {
-        const ta = textareaRef.current;
-        if (!ta) return;
-        ta.style.height = 'auto';
-        ta.style.height = `${Math.min(ta.scrollHeight, 160)}px`;
-    }, [borrador]);
 
     const previewArchivo = useMemo(() => (archivo && archivo.type.startsWith('image/') ? URL.createObjectURL(archivo) : null), [archivo]);
     useEffect(() => () => { if (previewArchivo) URL.revokeObjectURL(previewArchivo); }, [previewArchivo]);
 
     const handleSeleccionar = (telefono: string) => {
         if (telefono !== seleccionada) {
-            setBorrador('');
             setArchivo(null);
             setError(null);
             setVerPlantillas(false);
@@ -534,6 +641,8 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
         return r;
     }, [conversaciones, email]);
 
+    // Al cambiar filtro, búsqueda o vista, se vuelve a dibujar desde la primera tanda.
+    useEffect(() => { setLimiteLista(LOTE_LISTA); }, [filtro, busqueda, vista]);
     const conversacionesFiltradas = useMemo(() => {
         const q = busqueda.trim().toLowerCase();
         const qDigitos = q.replace(/\D/g, '');
@@ -617,36 +726,38 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
         if (err) { setError(err); return; }
         setError(null);
         setArchivo(f);
-        textareaRef.current?.focus();
+        cajaRef.current?.foco();
     };
+    const elegirArchivoEstable = useEstable((f: File) => elegirArchivo(f));
 
     const insertarPlantilla = (p: MessageTemplate) => {
         const primerNombre = nombreParaPlantilla;
         const texto = p.text.replace(/\{nombre\}|\[nombre\]/gi, primerNombre);
-        setBorrador(prev => (prev.trim() === '/' || !prev.trim()) ? texto : `${prev}\n${texto}`);
+        cajaRef.current?.insertar(texto);
         setVerPlantillas(false);
         setBusquedaPlantilla('');
-        textareaRef.current?.focus();
     };
 
-    const handleEnviar = async () => {
-        const texto = borrador.trim();
-        if ((!texto && !archivo) || !seleccionada || enviando || !ventana.abierta) return;
+    // Devuelve true si se envió (la caja de texto se vacía).
+    const handleEnviar = async (texto: string): Promise<boolean> => {
+        if ((!texto && !archivo) || !seleccionada || enviando || !ventana.abierta) return false;
         setEnviando(true);
         setError(null);
         try {
             await api.enviarMensajeWhatsApp(seleccionada, texto, email, archivo ?? undefined);
-            setBorrador('');
             setArchivo(null);
             pegadoAbajoRef.current = true;
             await Promise.all([cargarMensajes(seleccionada), cargarConversaciones()]);
+            return true;
         } catch (e: any) {
             setError(e?.message ?? 'No se pudo enviar el mensaje.');
+            return false;
         } finally {
             setEnviando(false);
-            textareaRef.current?.focus();
         }
     };
+    const enviarEstable = useEstable(handleEnviar);
+    const abrirPlantillasEstable = useEstable(() => { setVerPlantillas(true); setBusquedaPlantilla(''); });
 
     const accion = async (fn: () => Promise<void>, msgError: string) => {
         try {
@@ -759,7 +870,6 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
     };
 
     const atendidoPor = equipo.find(p => p.email === convActual?.atendidoPorEmail);
-    const puedeEnviar = (!!borrador.trim() || !!archivo) && !enviando && ventana.abierta;
 
     return (
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col h-[calc(100vh-9rem)] min-h-[520px]">
@@ -849,7 +959,10 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
                     )}
                 </div>
 
-                <div className="flex-grow overflow-y-auto">
+                <div className="flex-grow overflow-y-auto" onScroll={e => {
+                    const el = e.currentTarget;
+                    if (el.scrollTop + el.clientHeight > el.scrollHeight - 600 && limiteLista < conversacionesFiltradas.length) setLimiteLista(l => l + LOTE_LISTA);
+                }}>
                     {cargandoLista && Array.from({ length: 6 }).map((_, i) => (
                         <div key={i} className="px-4 py-3 flex gap-3 animate-pulse">
                             <div className="w-11 h-11 rounded-full bg-slate-200" />
@@ -862,7 +975,7 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
                             {!busqueda && <p className="mt-2 text-xs">Para escribirle a un paciente, buscalo por nombre, DNI o teléfono.</p>}
                         </div>
                     )}
-                    {conversacionesFiltradas.map(c => {
+                    {conversacionesFiltradas.slice(0, limiteLista).map(c => {
                         const activa = c.telefono === seleccionada;
                         const noLeida = esNoLeida(c);
                         const nombre = nombreChat(c);
@@ -1187,36 +1300,17 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
                                     className="hidden"
                                     onChange={e => { elegirArchivo(e.target.files?.[0]); e.target.value = ''; }}
                                 />
-                                <textarea
-                                    ref={textareaRef}
-                                    value={borrador}
-                                    disabled={!ventana.abierta}
-                                    onChange={e => {
-                                        const v = e.target.value;
-                                        setBorrador(v);
-                                        if (v === '/') { setVerPlantillas(true); setBusquedaPlantilla(''); }
-                                    }}
-                                    onPaste={e => {
-                                        const f = Array.from(e.clipboardData.files)[0];
-                                        if (f) { e.preventDefault(); elegirArchivo(f); }
-                                    }}
-                                    onKeyDown={e => {
-                                        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleEnviar(); }
-                                    }}
-                                    rows={1}
+                                <CajaTexto
+                                    key={seleccionada ?? ''}
+                                    ref={cajaRef}
+                                    deshabilitado={!ventana.abierta}
+                                    conArchivo={!!archivo}
+                                    enviando={enviando}
                                     placeholder={ventana.abierta ? (archivo ? 'Agregá una descripción (opcional)...' : 'Escribí un mensaje  ·  / para respuestas rápidas') : 'Ventana de 24 h cerrada'}
-                                    className="flex-grow resize-none rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-[15px] focus:ring-2 focus:ring-sky-500 focus:border-sky-500 disabled:bg-slate-100"
+                                    onEnviar={enviarEstable}
+                                    onArchivoPegado={elegirArchivoEstable}
+                                    onBarra={abrirPlantillasEstable}
                                 />
-                                <button
-                                    onClick={handleEnviar}
-                                    disabled={!puedeEnviar}
-                                    className="flex-shrink-0 w-11 h-11 rounded-full bg-emerald-500 text-white flex items-center justify-center hover:bg-emerald-600 disabled:bg-slate-300 transition-colors"
-                                    title="Enviar (Enter)"
-                                >
-                                    {enviando
-                                        ? <span className="w-5 h-5 border-2 border-white/60 border-t-white rounded-full animate-spin" />
-                                        : <SendIcon />}
-                                </button>
                             </div>
                             {convActual.modo === 'bot' && ventana.abierta && (
                                 <p className="px-4 pb-2 -mt-1 text-[11px] text-slate-400">Al enviar, la conversación pasa a modo humano y el bot deja de responder.</p>
