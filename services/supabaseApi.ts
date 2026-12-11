@@ -3074,15 +3074,25 @@ async function setBloqueVirtualBot(profesionalEmail: string, bloqueId: string, v
   if (upErr) handleSupabaseError(upErr);
 }
 
+// Toma la conversación. Si ya la está atendiendo otra persona (modo humano a su nombre), NO la pisa:
+// devuelve { tomadaPor } para que la pantalla avise y pregunte. Con forzar=true la toma igual.
+// El chequeo va en la misma actualización (condición en el WHERE), así dos secretarias que tocan "Tomar"
+// a la vez no se pisan: la segunda recibe quién la tomó.
 async function tomarConversacionWhatsApp(
   telefono: string,
   emailSecretaria: string,
-): Promise<void> {
-  const { error } = await supabase
+  forzar = false,
+): Promise<{ ok: boolean; tomadaPor?: string }> {
+  let q = supabase
     .from('whatsapp_conversaciones')
     .update({ modo: 'humano', atendido_por_email: emailSecretaria })
     .eq('telefono', telefono);
+  if (!forzar) q = q.or(`modo.eq.bot,atendido_por_email.is.null,atendido_por_email.eq.${emailSecretaria}`);
+  const { data, error } = await q.select('telefono');
   if (error) handleSupabaseError(error);
+  if (data && data.length > 0) return { ok: true };
+  const { data: actual } = await supabase.from('whatsapp_conversaciones').select('atendido_por_email').eq('telefono', telefono).maybeSingle();
+  return { ok: false, tomadaPor: actual?.atendido_por_email ?? undefined };
 }
 
 async function asignarConversacionWhatsApp(

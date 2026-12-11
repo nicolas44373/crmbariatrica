@@ -741,6 +741,11 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
     // Devuelve true si se envió (la caja de texto se vacía).
     const handleEnviar = async (texto: string): Promise<boolean> => {
         if ((!texto && !archivo) || !seleccionada || enviando || !ventana.abierta) return false;
+        // Si otra secretaria la tiene tomada, se avisa antes de responder encima (al enviar, pasa a mi nombre).
+        if (tomadaPorOtra(convActual)) {
+            const quien = quienAtiende(convActual?.atendidoPorEmail);
+            if (!window.confirm(`${quien} está atendiendo esta conversación.\n\n¿Querés responder igual? La conversación pasa a tu nombre.`)) return false;
+        }
         setEnviando(true);
         setError(null);
         try {
@@ -768,7 +773,23 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
         }
     };
 
-    const tomar = () => seleccionada && accion(() => api.tomarConversacionWhatsApp(seleccionada, email), 'No se pudo tomar la conversación.');
+    // Nombre de pila de quien tiene tomada una conversación ("Andrea", "Noelia"…).
+    const quienAtiende = (mail: string | null | undefined) => {
+        const p = equipo.find(x => x.email === mail);
+        return p ? (p.nombres || '').trim().split(/\s+/)[0] || nombreProfesional(p) : (mail || 'otra persona');
+    };
+    // La tiene tomada otra persona del equipo (no yo).
+    const tomadaPorOtra = (c: WhatsAppConversacion | null) =>
+        !!c && c.modo === 'humano' && !!c.atendidoPorEmail && c.atendidoPorEmail !== email;
+
+    const tomar = () => seleccionada && accion(async () => {
+        const r = await api.tomarConversacionWhatsApp(seleccionada, email);
+        if (!r.ok) {
+            const quien = quienAtiende(r.tomadaPor);
+            if (!window.confirm(`${quien} ya está atendiendo esta conversación.\n\n¿Querés tomarla vos? ${quien} va a ver que pasó a tu nombre.`)) return;
+            await api.tomarConversacionWhatsApp(seleccionada, email, true);
+        }
+    }, 'No se pudo tomar la conversación.');
     const atendida = (devolverAlBot: boolean) => seleccionada && accion(() => api.marcarConversacionWhatsAppAtendida(seleccionada, devolverAlBot), 'No se pudo marcar como atendida.');
     const asignar = (e: string) => seleccionada && accion(() => api.asignarConversacionWhatsApp(seleccionada, e || null), 'No se pudo asignar la conversación.');
     const editarNombre = () => {
@@ -1090,7 +1111,7 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
                                 )}
                                 <p className="text-xs text-slate-500 truncate">
                                     {convActual.modo === 'humano'
-                                        ? `Atendida por ${atendidoPor ? nombreProfesional(atendidoPor) : 'secretaría'}`
+                                        ? (convActual.atendidoPorEmail === email ? 'Atendida por vos' : `Atendida por ${atendidoPor ? nombreProfesional(atendidoPor) : 'secretaría'}`)
                                         : 'Respondiendo el bot automáticamente'}
                                 </p>
                             </button>
@@ -1102,6 +1123,10 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
                                     <button onClick={tomar} className="text-sm font-medium text-white bg-indigo-600 px-3 py-1.5 rounded-lg hover:bg-indigo-700 flex items-center gap-1.5">
                                         <Svg d={I.user} className="w-4 h-4" /><span className="hidden sm:inline">Tomar</span>
                                     </button>
+                                ) : tomadaPorOtra(convActual) ? (
+                                    <button onClick={tomar} className="text-sm font-medium text-amber-800 bg-amber-50 border border-amber-300 px-3 py-1.5 rounded-lg hover:bg-amber-100 flex items-center gap-1.5" title="La está atendiendo otra persona del equipo">
+                                        <Svg d={I.user} className="w-4 h-4" /><span className="hidden sm:inline">Tomada por {quienAtiende(convActual.atendidoPorEmail)}</span>
+                                    </button>
                                 ) : (
                                     <button onClick={() => atendida(true)} className="text-sm font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg hover:bg-emerald-100 flex items-center gap-1.5" title="Marca como atendida y le devuelve la conversación al bot">
                                         <Svg d={I.bot} className="w-4 h-4" /><span className="hidden sm:inline">Devolver al bot</span>
@@ -1112,6 +1137,12 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
                                 </button>
                             </div>
                         </header>
+                        {tomadaPorOtra(convActual) && (
+                            <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-[13px] text-amber-900 flex items-center gap-2">
+                                <Svg d={I.user} className="w-4 h-4 flex-shrink-0" />
+                                <span><b>{quienAtiende(convActual.atendidoPorEmail)}</b> está atendiendo esta conversación. Para no responder las dos a la vez, coordiná con ella antes de escribir.</span>
+                            </div>
+                        )}
 
                         {convActual.derivado && convActual.estado !== 'atendida' && (() => {
                             const d = infoDerivacion(convActual.derivadoMotivo);
@@ -1316,7 +1347,7 @@ export default function WhatsAppInbox({ onSelectPatient, telefonoInicial, onTele
                                 <p className="px-4 pb-2 -mt-1 text-[11px] text-slate-400">Al enviar, la conversación pasa a modo humano y el bot deja de responder.</p>
                             )}
                             {convActual.modo === 'humano' && (
-                                <p className="px-4 pb-2 -mt-1 text-[11px] text-slate-400">Vuelve solo al bot si queda 2 horas sin mensajes o al cerrar la secretaría. Para devolverlo antes usá "Devolver al bot".</p>
+                                <p className="px-4 pb-2 -mt-1 text-[11px] text-slate-400">Durante el horario de secretaría queda a tu cargo. Vuelve solo al bot al cerrar la secretaría (o, fuera de horario, tras 2 horas sin mensajes). Para devolverlo antes usá "Devolver al bot".</p>
                             )}
                         </div>
                     </>
